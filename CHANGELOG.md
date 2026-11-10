@@ -6,6 +6,12 @@ This project follows the principles of [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (2026-11-11)
+
+- Milestone 0: entry point `cmd/sysmon` dengan config loading (YAML + env secrets), JSON logging (`slog`), bounded queue, serta graceful shutdown SIGINT/SIGTERM.
+    - Milestone 1: event model universal, collector interface, event pipeline dengan dropped-event counter, shared Shizuku shell source (rish, TDD §5.6) dengan mutex + min-age cache, dan agent lifecycle manager.
+    
+
 ### Planned
 
 - Implementation of the core monitoring agent.

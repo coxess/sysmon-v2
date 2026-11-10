@@ -1,0 +1,39 @@
+# Android Sysmon example configuration.
+#
+# Secrets (API token, Telegram bot token) must NOT be stored in this
+# file. Set them via environment variables instead:
+#   SYSMON_API_TOKEN            - REST API bearer token
+#   SYSMON_TELEGRAM_BOT_TOKEN   - Telegram bot token (when enabled)
+
+server:
+  # Binds to localhost by default; remote access goes through Tailscale (TDD §9).
+  host: 127.0.0.1
+  port: 8765
+
+sampling:
+  host_sec: 5       # host metrics sampling interval
+  process_sec: 5    # process sampling interval
+  network_sec: 10   # network interface sampling interval
+  android_sec: 60   # battery / Android telemetry interval
+
+filesystem:
+  # Directories monitored by the filesystem collector.
+  paths: []
+
+telegram:
+  enabled: false
+  chat_id: ""
+
+retention:
+  days: 7
+
+shell_source:
+  # Shared Shizuku shell wrapper (TDD §5.6). Must point at the wrapper
+  # (~/bin_rish_env), never at ~/rish directly.
+  rish_path: ~/bin_rish_env
+  iface: wlan0
+  # Hard per-invocation timeout in seconds.
+  timeout_sec: 12
+
+# Working directory for state (database, baselines).
+data_dir: ./data

@@ -42,7 +42,11 @@ This project follows the principles of [Keep a Changelog](https://keepachangelog
 
 ### Planned
 
-- Dashboard v2 (Milestone 11).
+- Android battery collector (TDD §5.5).
+
+### Added (implementation, 2026-11-11)
+
+- Milestone 11: dashboard web ter-embed di `GET /` (go:embed single-file, polling `/api/v1/*` dengan Bearer token + localStorage, chart canvas, tanpa dependensi eksternal).
 
 - Implementation of the core monitoring agent.
     

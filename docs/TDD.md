@@ -458,6 +458,7 @@ Base path: `/api/v1`
 |Method|Endpoint|Function|
 |---|---|---|
 |GET|`/health`|Health check|
+|GET|`/`|Dashboard UI (embedded)|
 |GET|`/api/v1/system`|Host information|
 |GET|`/api/v1/metrics`|Resource metrics|
 |GET|`/api/v1/processes`|Visible processes|

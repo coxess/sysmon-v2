@@ -656,6 +656,47 @@ Struktur dapat berkembang berdasarkan kebutuhan implementasi, tetapi perubahan h
 
 ---
 
+## Milestone 11: Dashboard
+
+**Objective:** Menyediakan dashboard web untuk agent v2 agar kriteria cutover (bagian 10.2) dapat terpenuhi.
+
+### Tasks
+
+- Membuat dashboard single-file (HTML+CSS+JS) yang di-embed ke binary melalui go:embed.
+    
+- Mengadaptasi gaya visual dari dashboard sysmon lama tanpa menyalin mekanisme polling snapshot-nya.
+    
+- Mengintegrasikan sumber data REST v2: `/health`, `/api/v1/metrics`, `/api/v1/events` (host.metrics, network.interface.stats), `/api/v1/alerts`.
+    
+- Mengimplementasikan token flow: input sekali, disimpan di localStorage, dikirim sebagai Bearer pada setiap fetch, diminta ulang saat 401.
+    
+- Menyajikan dashboard pada route `/` dari internal/api.
+    
+- Grafik tren CPU, memori, disk, dan jaringan; panel status, uptime, dan alert.
+    
+- Polling 5 detik, tanpa dependensi eksternal (tanpa CDN).
+    
+
+### Deliverables
+
+- Dashboard ter-embed dalam binary.
+    
+- Route `/` aktif pada API server.
+    
+
+### Definition of Done
+
+- `/` mengembalikan HTML dashboard.
+    
+- Seluruh panel terisi dari API v2 dengan Bearer token.
+    
+- Panel menandai data tidak tersedia secara eksplisit; tidak ada nilai nol palsu.
+    
+- Baterai belum ditampilkan sampai Android collector (TDD §5.5) diimplementasikan.
+    
+
+---
+
 # 4. Dependency Matrix
 
 |Milestone|Dependency|
@@ -671,6 +712,7 @@ Struktur dapat berkembang berdasarkan kebutuhan implementasi, tetapi perubahan h
 |M8 - REST API|M1, M6|
 |M9 - Service Integration|M2-M8|
 |M10 - Testing|M9|
+|M11 - Dashboard|M8|
 
 Milestone 2 sampai 6 dapat dikembangkan secara paralel setelah fondasi core agent stabil, selama kontrak interface telah disepakati.
 
@@ -723,8 +765,6 @@ Milestone 2 sampai 6 dapat dikembangkan secara paralel setelah fondasi core agen
 - SIEM integration.
     
 - Advanced anomaly detection.
-    
-- Dashboard.
     
 - Multi-device monitoring.
     
@@ -854,6 +894,7 @@ test: add integration test suite
 |0.6.0|REST API|
 |0.7.0|Background service integration|
 |0.8.0|Testing and optimization|
+|0.9.0|Dashboard|
 |1.0.0|MVP stable release|
 
 Versi merupakan target pengembangan dan dapat berubah sesuai hasil implementasi.

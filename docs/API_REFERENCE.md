@@ -198,6 +198,12 @@ Contoh:
 
 # 5. API Endpoints
 
+## 5.0 Dashboard UI
+
+`GET /`
+
+Menyajikan dashboard web ter-embed (single-file HTML+CSS+JS, tanpa dependensi eksternal). Halaman ini tidak menyajikan data sensitif; seluruh data diambil dari endpoint `/api/v1/*` menggunakan Bearer token yang dimasukkan pengguna di browser (disimpan di localStorage).
+
 ## 5.1 Health Check
 
 **Endpoint**

@@ -42,6 +42,8 @@ This project follows the principles of [Keep a Changelog](https://keepachangelog
 
 ### Planned
 
+- Dashboard v2 (Milestone 11).
+
 - Implementation of the core monitoring agent.
     
 - Host and process telemetry collectors.

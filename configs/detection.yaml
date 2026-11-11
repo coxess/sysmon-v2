@@ -38,6 +38,42 @@ process:
     - find
     - tar
     - gzip
+    - bin_rish_env
+    - rish
+    - app_process
+    - main
+    - sysmon
+    - python
+    - python3
+    - run
+    - runsv
+    - runsvdir
+    - svlogger
+    - svlogd
+    - sshd-session
+    - nginx
+    - php-fpm
+    - mysqld
+    - mariadbd
+    - mkdir
+    - df
+    - getprop
+    - dirname
+    - termux-battery-
+    - termux-api
+    - sleep
+    - cat
+    - head
+    - od
+    - sort
+    - awk
+    - sed
+    - xargs
+    - tee
+    - wc
+    - tr
+    - node
+    - codebase-memory
 
 resource:
   # An alert fires after threshold_pct is exceeded for `streak`

@@ -12,6 +12,34 @@ This project follows the principles of [Keep a Changelog](https://keepachangelog
     - Milestone 1: event model universal, collector interface, event pipeline dengan dropped-event counter, shared Shizuku shell source (rish, TDD §5.6) dengan mutex + min-age cache, dan agent lifecycle manager.
     
 
+### Added (implementation, 2026-11-11)
+
+- Milestone 2: host metrics collector — CPU utilization dari delta rish, `/proc/meminfo`, statfs `/data`, uptime, load.
+
+    
+- Milestone 3: process collector — inventaris `/proc`, identitas pid+starttime (PID-reuse safe), event started/stopped.
+
+    
+- Milestone 4: network collector — rate rx/tx dari shared reading, penanganan counter reset.
+
+    
+- Milestone 5: filesystem collector — polling scanner, SHA-256, baseline JSON tanpa auto-rebaseline.
+
+    
+- Milestone 6: SQLite storage — modernc.org/sqlite, migrasi versi, batch insert, filter query, retention delete.
+
+    
+- Milestone 7: detection engine — file integrity, allowlist proses, threshold resource dengan streak/cooldown + `configs/detection.yaml`.
+
+    
+- Milestone 8: REST API terautentikasi — 7 endpoint sesuai API_REFERENCE, Bearer auth, envelope + pagination standar.
+
+    
+- Milestone 9: wiring penuh di `cmd/sysmon` (storage + detection + Telegram tap + retention loop + API) dan deployment runit service `sysmon-v2` — parallel-run dengan sysmon lama Python sesuai IMPLEMENTATION_PLAN §10.
+
+    
+- Allowlist proses produksi berbasis data alert 24 jam pertama (rantai rish, runit, service Termux).
+
 ### Planned
 
 - Implementation of the core monitoring agent.

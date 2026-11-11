@@ -276,7 +276,10 @@ func TestTokenNeverLogged(t *testing.T) {
 
 func TestUnknownRoute404(t *testing.T) {
 	srv, _, _ := newTestServer(t)
-	for _, path := range []string{"/", "/nope", "/api/v2/events", "/api/v1/unknown"} {
+	// Note: "/" is not in this list since Milestone 11 — GET / now
+	// serves the embedded dashboard and is covered by the route
+	// integration tests in internal/dashboard.
+	for _, path := range []string{"/nope", "/api/v2/events", "/api/v1/unknown"} {
 		rec := get(t, srv, path)
 		assertErrorEnvelope(t, rec, http.StatusNotFound, codeNotFound)
 	}

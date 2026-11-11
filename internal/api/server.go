@@ -37,6 +37,7 @@ import (
 	"strings"
 	"time"
 
+	"android-sysmon/internal/dashboard"
 	"android-sysmon/internal/storage"
 )
 
@@ -114,6 +115,15 @@ func New(cfg Config, store *storage.Store, logger *slog.Logger) *Server {
 		mux.HandleFunc("GET "+path, s.auth(h))
 		mux.HandleFunc(path, s.methodNotAllowed(http.MethodGet))
 	}
+
+	// Embedded dashboard (Milestone 11, API_REFERENCE.md §5.0). The
+	// "{$}" pattern matches exactly the root path with GET only, so
+	// every other route — including unknown ones — keeps falling
+	// through to the JSON 404 envelope below and the auth middleware
+	// on /api/v1/* is untouched. Unauthenticated by design: the page
+	// itself carries no data; the browser supplies the Bearer token on
+	// its /api/v1/* fetches (kept in localStorage).
+	mux.Handle("GET /{$}", dashboard.Handler())
 
 	// Unknown routes answer with the standard error envelope.
 	mux.HandleFunc("/", s.notFound)

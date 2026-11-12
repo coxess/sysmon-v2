@@ -42,12 +42,17 @@ button{font:inherit}
 /* ---------- alert banner ---------- */
 .alerts{margin-bottom:14px;display:flex;flex-direction:column;gap:6px}
 .alert{display:flex;gap:10px;align-items:baseline;padding:8px 12px;
-  background:#251b10;border:1px solid #5a4426;border-radius:4px;font-size:13px}
+  background:#251b10;border:1px solid #5a4426;border-radius:4px;font-size:13px;
+  cursor:pointer}
 .alert .who{font-family:var(--mono);font-size:11px;color:var(--acc);
   text-transform:uppercase;letter-spacing:.5px;flex:none;min-width:52px}
 .alert .amsg{min-width:0}
-.alert .ev{display:block;font-family:var(--mono);font-size:11px;
-  color:var(--faint);margin-top:2px;overflow:hidden;text-overflow:ellipsis}
+.alert .pid{font-family:var(--mono);font-size:11px;color:var(--faint);flex:none}
+.alert .ev{display:none;font-family:var(--mono);font-size:11px;
+  color:var(--faint);margin-top:2px;overflow-wrap:anywhere;white-space:normal}
+.alert.open .ev{display:block}
+.alert .more{margin-left:auto;flex:none;font-family:var(--mono);font-size:10px;
+  color:var(--dim);text-transform:uppercase;letter-spacing:.5px}
 .alert.sev-CRITICAL,.alert.sev-HIGH{background:#251310;border-color:#5a2a24}
 .alert.sev-CRITICAL .who,.alert.sev-HIGH .who{color:var(--bad)}
 .alert.sev-LOW,.alert.sev-INFO{background:#10151a;border-color:#263039}
@@ -346,19 +351,39 @@ function renderAlerts(list){
   if(!list.length){
     $("alertPanel").innerHTML='<div class="wait">tidak ada alert</div>';return;
   }
-  const rows=list.slice().sort((a,b)=>
-    String(b.timestamp||"").localeCompare(String(a.timestamp||"")));
+  const rows=list.slice().sort((a,b)=>String(b.timestamp||"").localeCompare(String(a.timestamp||"")));
   $("alertPanel").innerHTML=rows.map(a=>{
     const sev=String(a.severity||"INFO").toUpperCase();
     const age=a.timestamp?fmtAgo(Date.now()/1000-Date.parse(a.timestamp)/1000):"";
-    const ev=a.evidence&&typeof a.evidence==="object"&&!Array.isArray(a.evidence)
-      ?Object.keys(a.evidence).slice(0,3).map(k=>k+"="+a.evidence[k]).join(" · "):"";
-    return '<div class="alert sev-'+esc(sev)+'"><span class="who">'+esc(sev)+"</span>"+
-      '<span class="amsg">'+esc(a.message||a.event_type||"(tanpa pesan)")+
-      (ev?'<span class="ev">'+esc(ev)+"</span>":"")+
-      (age?'<span class="ev">'+esc(age)+"</span>":"")+"</span></div>";
+    const pid=a.evidence&&a.evidence.pid!=null?a.evidence.pid:null;
+    const name=a.evidence&&a.evidence.name?String(a.evidence.name):"";
+    // Ringkasan: nama + pid bila tersedia; detail lengkap di expand.
+    const brief=name||String(a.event_type||"");
+    const detail=Object.keys(a.evidence&&typeof a.evidence==="object"&&!Array.isArray(a.evidence)?a.evidence:{})
+      .map(k=>k+"="+a.evidence[k]).join(" · ");
+    return '<div class="alert sev-'+esc(sev)+'">'+
+      '<span class="who">'+esc(sev)+"</span>"+
+      '<span class="amsg">'+esc(brief)+"</span>"+
+      (pid!=null?'<span class="pid">pid '+esc(String(pid))+"</span>":"")+
+      (age?'<span class="ev dage">'+esc(age)+"</span>":"")+
+      '<span class="more">'+(detail||a.message||a.event_type?"more":"")+"</span>"+
+      '<span class="detail" style="display:none">'+
+        '<span class="ev">'+esc(a.message||"")+"</span>"+
+        (detail?'<span class="ev">'+esc(detail)+"</span>":"")+
+      "</span>"+
+    "</div>";
   }).join("");
 }
+// Toggle expand/collapse via delegation (markup dirender ulang tiap poll).
+$("alertPanel").addEventListener("click",e=>{
+  const card=e.target.closest(".alert");
+  if(!card)return;
+  card.classList.toggle("open");
+  const open=card.classList.contains("open");
+  const m=card.querySelector(".more");if(m)m.textContent=open?"less":"more";
+  const d=card.querySelector(".detail");if(d)d.style.display=open?"contents":"none";
+  const da=card.querySelector(".dage");if(da)da.style.display=open?"none":"";
+});
 
 /* ---------------- chart (canvas 2d, gaya v1) ---------------- */
 function setupCanvas(cv){

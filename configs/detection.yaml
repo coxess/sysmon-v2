@@ -73,6 +73,13 @@ process:
     - wc
     - tr
     - node
+    - sv
+    - ld.lld
+    - adb
+    - next-server (v1
+    - compile
+    - link
+    - vet
     - codebase-memory
 
 resource:

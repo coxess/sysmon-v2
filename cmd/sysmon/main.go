@@ -294,6 +294,8 @@ func (t *telegramTap) notify(a storage.Alert) {
 		resp.Body.Close()
 		if resp.StatusCode >= 300 {
 			t.log.Warn("telegram notify rejected", "status", resp.StatusCode)
+			return
 		}
+		t.log.Info("telegram alert delivered", "alert_type", a.Type)
 	}()
 }

@@ -39,6 +39,9 @@ type Filter struct {
 	To         *time.Time
 	Limit      int
 	Offset     int
+	// OrderDesc requests newest-first ordering. The (event_type,
+	// timestamp) index serves DESC scans as efficiently as ASC.
+	OrderDesc bool
 }
 
 // AlertFilter selects alerts for ListAlerts, with the same semantics
@@ -109,7 +112,7 @@ func (s *Store) InsertEvents(ctx context.Context, events []event.Event) error {
 // slice; an empty result is an empty slice.
 func (s *Store) ListEvents(ctx context.Context, f Filter) ([]event.Event, error) {
 	query, args := buildListQuery(listEventsBase, "event_type",
-		f.Types, f.Severities, nil, f.From, f.To, f.Limit, f.Offset)
+		f.Types, f.Severities, nil, f.From, f.To, f.Limit, f.Offset, f.OrderDesc)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("storage: list events: %w", err)
@@ -137,6 +140,31 @@ func (s *Store) ListEvents(ctx context.Context, f Filter) ([]event.Event, error)
 	return events, nil
 }
 
+// CountEvents returns how many events match f, ignoring Limit/Offset.
+// It is a single COUNT query against the same filters ListEvents uses,
+// so list endpoints can serve exact totals without materialising the
+// full result set.
+func (s *Store) CountEvents(ctx context.Context, f Filter) (int64, error) {
+	query, args := buildCountQuery("event_type",
+		f.Types, f.Severities, f.From, f.To)
+	var n int64
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("storage: count events: %w", err)
+	}
+	return n, nil
+}
+
+// CountAlerts returns how many alerts match f, ignoring Limit/Offset.
+func (s *Store) CountAlerts(ctx context.Context, f AlertFilter) (int64, error) {
+	query, args := buildCountQuery("alert_type",
+		f.Types, f.Severities, f.From, f.To)
+	var n int64
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("storage: count alerts: %w", err)
+	}
+	return n, nil
+}
+
 // InsertAlert persists one alert. Inserting a duplicate ID is an error.
 func (s *Store) InsertAlert(ctx context.Context, a Alert) error {
 	evidenceJSON, err := json.Marshal(a.Evidence)
@@ -157,7 +185,7 @@ func (s *Store) InsertAlert(ctx context.Context, a Alert) error {
 // slice; an empty result is an empty slice.
 func (s *Store) ListAlerts(ctx context.Context, f AlertFilter) ([]Alert, error) {
 	query, args := buildListQuery(listAlertsBase, "alert_type",
-		f.Types, f.Severities, f.Statuses, f.From, f.To, f.Limit, f.Offset)
+		f.Types, f.Severities, f.Statuses, f.From, f.To, f.Limit, f.Offset, false)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("storage: list alerts: %w", err)
@@ -214,6 +242,33 @@ func (s *Store) DeleteAlertsOlderThan(ctx context.Context, cutoff time.Time) (in
 	return n, nil
 }
 
+// buildCountQuery builds a SELECT COUNT(*) query with the same WHERE
+// conditions buildListQuery applies, for exact pagination totals.
+func buildCountQuery(typeCol string, types, severities []string,
+	from, to *time.Time) (string, []any) {
+
+	var conds []string
+	var args []any
+	conds = appendInClause(conds, typeCol, types, &args)
+	conds = appendInClause(conds, "severity", severities, &args)
+	if from != nil {
+		conds = append(conds, "timestamp >= ?")
+		args = append(args, from.UnixNano())
+	}
+	if to != nil {
+		conds = append(conds, "timestamp <= ?")
+		args = append(args, to.UnixNano())
+	}
+	query := "SELECT COUNT(*) FROM events"
+	if typeCol == "alert_type" {
+		query = "SELECT COUNT(*) FROM alerts"
+	}
+	if len(conds) > 0 {
+		query += " WHERE " + strings.Join(conds, " AND ")
+	}
+	return query, args
+}
+
 // buildListQuery assembles the SELECT statement for events and alerts:
 // equality IN filters, an inclusive time window, ascending timestamp
 // order and pagination. typeCol is the event/alert type column name
@@ -221,7 +276,7 @@ func (s *Store) DeleteAlertsOlderThan(ctx context.Context, cutoff time.Time) (in
 // parameter binding, including the LIMIT -1 OFFSET n form for offset
 // without limit.
 func buildListQuery(base, typeCol string, types, severities, statuses []string,
-	from, to *time.Time, limit, offset int) (string, []any) {
+	from, to *time.Time, limit, offset int, orderDesc bool) (string, []any) {
 
 	var conds []string
 	var args []any
@@ -242,7 +297,11 @@ func buildListQuery(base, typeCol string, types, severities, statuses []string,
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += " ORDER BY timestamp ASC, id ASC"
+	if orderDesc {
+		query += " ORDER BY timestamp DESC, id DESC"
+	} else {
+		query += " ORDER BY timestamp ASC, id ASC"
+	}
 
 	switch {
 	case limit > 0 && offset > 0:

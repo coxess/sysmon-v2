@@ -85,7 +85,9 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 // event timestamp; absent telemetry yields data: null.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	events, err := s.store.ListEvents(r.Context(), storage.Filter{
-		Types: []string{typeHostMetrics},
+		Types:     []string{typeHostMetrics},
+		Limit:     1,
+		OrderDesc: true,
 	})
 	if err != nil {
 		s.writeAPIError(w, s.storageError(err))
@@ -95,8 +97,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		writeSuccess(w, nil, nowMeta())
 		return
 	}
-	// Storage lists ascending: the newest sample is the last element.
-	latest := events[len(events)-1]
+	// OrderDesc: the newest sample is the first element.
+	latest := events[0]
 	data := make(map[string]any, len(latest.Data)+1)
 	for k, v := range latest.Data {
 		data[k] = v
@@ -109,12 +111,14 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 // event as the fallback uptime source for /api/v1/system.
 func (s *Server) latestMetricsUptime(r *http.Request) (int64, bool) {
 	events, err := s.store.ListEvents(r.Context(), storage.Filter{
-		Types: []string{typeHostMetrics},
+		Types:     []string{typeHostMetrics},
+		Limit:     1,
+		OrderDesc: true,
 	})
 	if err != nil || len(events) == 0 {
 		return 0, false
 	}
-	up, ok := asInt(events[len(events)-1].Data["uptime_s"])
+	up, ok := asInt(events[0].Data["uptime_s"])
 	return up, ok
 }
 
@@ -134,9 +138,23 @@ func (s *Server) handleProcesses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	events, err := s.store.ListEvents(r.Context(), storage.Filter{
-		Types: []string{typeProcessStart},
-	})
+	// Default and sort=timestamp are served straight from SQL with
+	// exact COUNT (newest-first, matching the events endpoint). The
+	// legacy sort=pid path keeps the in-memory sort but is
+	// documented as expensive on large tables.
+	pageLimit, pageOffset := page.limit, page.offset
+	filter := storage.Filter{
+		Types:     []string{typeProcessStart},
+		Limit:     pageLimit,
+		Offset:    pageOffset,
+		OrderDesc: true,
+	}
+	total64, err := s.store.CountEvents(r.Context(), filter)
+	if err != nil {
+		s.writeAPIError(w, s.storageError(err))
+		return
+	}
+	events, err := s.store.ListEvents(r.Context(), filter)
 	if err != nil {
 		s.writeAPIError(w, s.storageError(err))
 		return
@@ -159,8 +177,9 @@ func (s *Server) handleProcesses(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	total := len(items)
-	writeSuccess(w, page.slice(items), paginationMeta(page.limit, page.offset, total))
+	// SQL already applied LIMIT/OFFSET; do not slice again.
+	writeSuccess(w, ensureArray(items),
+		paginationMeta(page.limit, page.offset, int(total64)))
 }
 
 // handleEvents answers the event history with type/severity filters
@@ -177,20 +196,35 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	events, err := s.store.ListEvents(r.Context(), storage.Filter{
+	filter := storage.Filter{
 		Types:      parseListParam(r, "type"),
 		Severities: parseListParam(r, "severity"),
 		From:       from,
 		To:         to,
-	})
+		Limit:      page.limit,
+		Offset:     page.offset,
+		// Newest-first serves the dashboard and matches pagination
+		// semantics; the (event_type, timestamp) index covers DESC.
+		OrderDesc: true,
+	}
+	total, err := s.store.CountEvents(r.Context(), filter)
 	if err != nil {
 		s.writeAPIError(w, s.storageError(err))
 		return
 	}
-
-	total := len(events)
-	writeSuccess(w, page.slice(eventsToItems(events)),
-		paginationMeta(page.limit, page.offset, total))
+	// Limit 0 means an explicitly empty page at the API layer; the
+	// storage contract treats 0 as unbounded, so short-circuit here.
+	var events []event.Event
+	if page.limit > 0 {
+		events, err = s.store.ListEvents(r.Context(), filter)
+		if err != nil {
+			s.writeAPIError(w, s.storageError(err))
+			return
+		}
+	}
+	// SQL already applied LIMIT/OFFSET; do not slice again.
+	writeSuccess(w, ensureArray(eventsToItems(events)),
+		paginationMeta(page.limit, page.offset, int(total)))
 }
 
 // handleAlerts answers security alerts with severity/status filters
@@ -202,18 +236,26 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	alerts, err := s.store.ListAlerts(r.Context(), storage.AlertFilter{
+	filter := storage.AlertFilter{
 		Severities: parseListParam(r, "severity"),
 		Statuses:   parseListParam(r, "status"),
-	})
+		Limit:      page.limit,
+		Offset:     page.offset,
+	}
+	total, err := s.store.CountAlerts(r.Context(), filter)
+	if err != nil {
+		s.writeAPIError(w, s.storageError(err))
+		return
+	}
+	alerts, err := s.store.ListAlerts(r.Context(), filter)
 	if err != nil {
 		s.writeAPIError(w, s.storageError(err))
 		return
 	}
 
-	total := len(alerts)
-	writeSuccess(w, page.slice(alertsToItems(alerts)),
-		paginationMeta(page.limit, page.offset, total))
+	// SQL already applied LIMIT/OFFSET; do not slice again.
+	writeSuccess(w, ensureArray(alertsToItems(alerts)),
+		paginationMeta(page.limit, page.offset, int(total)))
 }
 
 // handleNetwork answers the latest network.interface.stats event
@@ -221,7 +263,9 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 // array, never null.
 func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	events, err := s.store.ListEvents(r.Context(), storage.Filter{
-		Types: []string{typeNetworkStats},
+		Types:     []string{typeNetworkStats},
+		Limit:     1,
+		OrderDesc: true,
 	})
 	if err != nil {
 		s.writeAPIError(w, s.storageError(err))
@@ -230,9 +274,9 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 
 	items := []map[string]any{}
 	if len(events) > 0 {
-		// Storage lists ascending: the newest reading is last. Each
-		// event carries exactly one interface's counters.
-		latest := events[len(events)-1]
+		// OrderDesc: the newest reading is first. Each event carries
+		// exactly one interface's counters.
+		latest := events[0]
 		item := map[string]any{"available": true}
 		for key, out := range map[string]string{
 			"iface":    "interface",
@@ -254,6 +298,17 @@ func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 // eventItem mirrors event.Event's JSON tags, which already match the
 // §5.5 response shape (id, timestamp, event_type, severity, source,
 // host_id, data).
+
+// ensureArray guarantees an empty page serializes as [] and never as
+// null. Used by SQL-paged endpoints (the storage layer already applied
+// LIMIT/OFFSET, so page.slice must not slice again).
+func ensureArray[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+	return items
+}
+
 type eventItem = event.Event
 
 // eventsToItems normalizes timestamps to UTC for output.

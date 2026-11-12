@@ -326,13 +326,15 @@ func TestEventsListOrderAndItemShape(t *testing.T) {
 	if first["event_type"] != event.TypeFileIntegrityChanged || first["severity"] != event.SeverityHigh {
 		t.Fatalf("unexpected first item: %v", first)
 	}
-	// Storage lists ascending: the oldest event comes first.
-	if first["id"] != events[0].ID {
-		t.Fatalf("expected ascending order (first id %v, want %v)", first["id"], events[0].ID)
+	// The events endpoint serves newest-first (DESC by timestamp) as of
+	// the M12 API performance change.
+	if first["id"] != events[len(events)-1].ID {
+		t.Fatalf("expected descending order (first id %v, want %v)", first["id"], events[len(events)-1].ID)
 	}
-	// Numbers in Data come back with JSON semantics (float64).
+	// DESC ordering: evt-02 (newest) comes first; its Data passes
+	// through with float64 numbers.
 	d, ok := first["data"].(map[string]any)
-	if !ok || d["n"] != float64(0) {
+	if !ok || d["n"] != float64(2) {
 		t.Fatalf("data map must pass through with float64 numbers, got %v", first["data"])
 	}
 
@@ -357,7 +359,8 @@ func TestEventsPagination(t *testing.T) {
 	if m["has_more"] != true || m["total"] != float64(5) {
 		t.Fatalf("page 1 meta: %v", m)
 	}
-	if items[0].(map[string]any)["id"] != "evt-00" {
+	// DESC ordering: page 1 holds the two NEWEST events.
+	if items[0].(map[string]any)["id"] != "evt-04" {
 		t.Fatalf("deterministic order violated: %v", items[0])
 	}
 
@@ -411,14 +414,15 @@ func TestEventsFilters(t *testing.T) {
 	}
 	mustInsertEvents(t, store, events)
 
+	// With DESC ordering the first row is the newest matching event.
 	cases := []struct {
 		query  string
 		wantID string
 	}{
-		{"severity=HIGH", "e-high"},
+		{"severity=HIGH", "e-high"}, // single match
 		{"type=file.integrity.changed", "e-high"},
 		{"type=file.created&severity=LOW", "e-low"},
-		{"severity=HIGH&severity=MEDIUM", "e-high"}, // repeated param picks first match
+		{"severity=HIGH&severity=MEDIUM", "e-med"}, // newest of the two
 	}
 	for _, c := range cases {
 		rec := get(t, srv, "/api/v1/events?"+c.query)
@@ -595,11 +599,11 @@ func TestProcessesFromStartedEvents(t *testing.T) {
 			baseTime.Add(time.Second), map[string]any{"pid": 1, "name": "sh", "state": "running", "cmd": "sh"}),
 	})
 
-	// Default order = event timestamp ascending.
+	// DESC ordering: the newest started process comes first.
 	rec := get(t, srv, "/api/v1/processes")
 	items := dataListN(t, rec, 2)
 	first := items[0].(map[string]any)
-	if first["pid"] != float64(3) || first["name"] != "sshd" || first["state"] != "sleeping" {
+	if first["pid"] != float64(1) || first["name"] != "sh" || first["state"] != "running" {
 		t.Fatalf("process data must pass through: %v", first)
 	}
 	if st, ok := first["start_time"].(string); !ok || !strings.HasSuffix(st, "Z") {

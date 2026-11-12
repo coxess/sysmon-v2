@@ -33,6 +33,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	netpprof "net/http/pprof"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -127,6 +129,24 @@ func New(cfg Config, store *storage.Store, logger *slog.Logger) *Server {
 
 	// Unknown routes answer with the standard error envelope.
 	mux.HandleFunc("/", s.notFound)
+
+	// Optional CPU profiling for the /debug/pprof endpoints, gated on
+	// SYSMON_PPROF=1 and bound to the same listener as the API. Never
+	// enabled by default (the listener may be LAN-wide).
+	if os.Getenv("SYSMON_PPROF") == "1" {
+		mux.HandleFunc("/debug/pprof/", func(w http.ResponseWriter, r *http.Request) {
+			if os.Getenv("SYSMON_PPROF") != "1" {
+				http.NotFound(w, r)
+				return
+			}
+			name := strings.TrimPrefix(r.URL.Path, "/debug/pprof/")
+			if name == "profile" {
+				netpprof.Profile(w, r)
+				return
+			}
+			netpprof.Handler(name).ServeHTTP(w, r)
+		})
+	}
 
 	s.http = &http.Server{
 		Addr:    net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),

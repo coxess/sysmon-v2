@@ -29,10 +29,13 @@ import (
 	"android-sysmon/internal/shellsource"
 	"android-sysmon/internal/storage"
 
+	androidcollector "android-sysmon/internal/collector/android"
 	fscollector "android-sysmon/internal/collector/filesystem"
 	hostcollector "android-sysmon/internal/collector/host"
 	netcollector "android-sysmon/internal/collector/network"
 	proccollector "android-sysmon/internal/collector/process"
+	svccollector "android-sysmon/internal/collector/services"
+	thermcollector "android-sysmon/internal/collector/thermal"
 
 	"android-sysmon/internal/detection"
 )
@@ -55,6 +58,11 @@ const boundedQueueCapacity = 256
 // SHA-256 hashing is the most expensive collector and TDD §10 does
 // not pin a faster target.
 const fsScanInterval = 60 * time.Second
+
+// runitServiceDir is the runit service supervision directory on this
+// device; the services collector checks up/down state per configured
+// name beneath it.
+const runitServiceDir = "/data/data/com.termux/files/usr/var/service"
 
 // retentionInterval is how often the retention policy runs.
 const retentionInterval = time.Hour
@@ -137,6 +145,13 @@ func run() int {
 	agent.Register(proccollector.New(time.Duration(cfg.Sampling.ProcessSec) * time.Second))
 	agent.Register(netcollector.New(src, time.Duration(cfg.Sampling.NetworkSec)*time.Second))
 	agent.Register(fscollector.New(cfg.Filesystem.Paths, cfg.DataDir, fsScanInterval))
+
+	// M12 extended telemetry: battery via Termux:API (slow-moving state),
+	// thermal zones, and runit service health.
+	agent.Register(androidcollector.New("termux-battery-status",
+		time.Duration(cfg.Sampling.AndroidSec)*time.Second))
+	agent.Register(thermcollector.New("/sys/class/thermal", 15*time.Second))
+	agent.Register(svccollector.New(runitServiceDir, cfg.Services.Names, 15*time.Second))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

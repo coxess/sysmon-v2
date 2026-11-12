@@ -302,11 +302,11 @@ function saveToken(t){
 }
 function askToken(msg){
   const t=(prompt(msg||"Masukkan token API dashboard (Bearer):")||"").trim();
-  if(t){saveToken(t);needToken=false;$(".tokBtn").classList.remove("needed");return true}
+  if(t){saveToken(t);needToken=false;$("tokBtn").classList.remove("needed");return true}
   // pengguna membatalkan: jangan memunculkan prompt tiap 5 dtk —
   // tombol "token" di masthead menjadi jalur manual.
   needToken=true;saveToken(null);
-  $(".tokBtn").classList.add("needed");
+  $("tokBtn").classList.add("needed");
   return false;
 }
 function handleAuth(){
@@ -314,7 +314,7 @@ function handleAuth(){
   if(needToken){setState("warn","token diperlukan");return false}
   return askToken("Token ditolak (401). Masukkan token API yang benar:");
 }
-$(".tokBtn").addEventListener("click",()=>{if(askToken("Ganti token API dashboard:"))poll()});
+$("tokBtn").addEventListener("click",()=>{if(askToken("Ganti token API dashboard:"))poll()});
 
 /* ---------------- fetch API v2 ---------------- */
 async function api(path){
@@ -354,7 +354,7 @@ async function loadHealth(){
   const b=await api("/health");
   const d=b.data||{};
   healthStatus=d.status;
-  $(".ver").textContent="agent v"+(d.version||"?");
+  $("ver").textContent="agent v"+(d.version||"?");
   $("up").textContent=fmtUp(d.uptime_seconds);
 }
 function tileUnavailable(msg){

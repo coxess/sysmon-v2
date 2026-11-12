@@ -64,9 +64,13 @@ This project follows the principles of [Keep a Changelog](https://keepachangelog
     
 - Automated testing and performance optimization.
     
-### Changed (2026-11-11)
+### Changed (cutover, 2026-11-12)
 
-- Keputusan arsitektur: bahasa tetap Go; telemetry lintas-UID tetap melalui Shizuku (`rish`); sysmon lama (Python) tetap menjadi dashboard operasional selama masa paralel.
+- Cutover dilakukan atas keputusan pengguna sebelum uji 72 jam selesai: service sysmon lama Python (:8081) dimatikan (`sv down`, rollback = `sv up sysmon`); seluruh beban pemantauan berpindah ke Android Sysmon v2 (:8765).
+    
+- Cron `monitor_check.py` dan `monitor_daily.py` dimigrasi dari API v1 ke API v2 (Bearer auth); paging 24 jam di daily digest disesuaikan dengan clamp `limit` maksimum 200 pada API.
+    
+- Kriteria cutover dashboard-parity dan Telegram-parity telah terpenuhi; kriteria uji 72 jam dipercepat — M10 berjalan sebagai observasi pasca-cutover.
     
 - TDD §5.6: shared Shizuku shell source (rish) — satu invokasi gabungan per tick, parsing stdout+stderr, pelaporan `unavailable` saat gagal.
     

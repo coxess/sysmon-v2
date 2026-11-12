@@ -75,6 +75,12 @@ type ShellSource struct {
 	TimeoutSec int    `yaml:"timeout_sec"`
 }
 
+// Services lists the runit services monitored by the services
+// collector. Empty entries are ignored.
+type Services struct {
+	Names []string `yaml:"names"`
+}
+
 // Config is the root configuration. Sections use the fixed contract
 // names shared with sibling modules.
 type Config struct {
@@ -84,6 +90,7 @@ type Config struct {
 	Telegram    Telegram    `yaml:"telegram"`
 	Retention   Retention   `yaml:"retention"`
 	ShellSource ShellSource `yaml:"shell_source"`
+	Services    Services    `yaml:"services"`
 	DataDir     string      `yaml:"data_dir"`
 }
 

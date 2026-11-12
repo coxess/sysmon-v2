@@ -19,6 +19,9 @@ const (
 	TypeFileModified         = "file.modified"
 	TypeFileIntegrityChanged = "file.integrity.changed"
 	TypeProcessAnomaly       = "process.anomaly"
+	TypeAndroidBattery       = "android.battery"
+	TypeServiceStatus        = "service.status"
+	TypeThermalMetrics       = "thermal.metrics"
 )
 
 // Severity levels carried in Event.Severity.

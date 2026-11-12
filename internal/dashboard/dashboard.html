@@ -328,16 +328,11 @@ async function api(path){
   }
   return body;
 }
-// Event berurutan NAIK (ascending) dari storage: elemen TERAKHIR yang
-// terbaru. Ketika total > limit, halaman pertama memuat data paling
-// tua — ambil ulang dengan offset=total-limit agar jendela terbaru.
+// Event berurutan TURUN (descending) sejak API M12 perf: elemen PERTAMA
+// yang terbaru. Page pertama limit=N langsung berisi jendela terbaru —
+// tidak perlu trik offset lagi.
 async function latestEvents(type,max){
-  let b=await api("/api/v1/events?type="+encodeURIComponent(type)+"&limit="+max);
-  const total=(b.meta&&b.meta.total)||0;
-  if(total>max){
-    b=await api("/api/v1/events?type="+encodeURIComponent(type)+
-                "&limit="+max+"&offset="+(total-max));
-  }
+  const b=await api("/api/v1/events?type="+encodeURIComponent(type)+"&limit="+max);
   return b.data||[];
 }
 function seriesOf(evs,key){
@@ -346,7 +341,10 @@ function seriesOf(evs,key){
     const v=ev&&ev.data?ev.data[key]:null;
     if(v!=null&&ev.timestamp)out.push({t:Date.parse(ev.timestamp)/1000,v:v});
   });
-  return out.slice(-HMAX); // ASC: titik terakhir = terbaru
+  // API sekarang DESC (terbaru dulu): balik urutan agar canvas
+  // menggambar waktu naik kiri→kanan, dan jaga tetap sorted.
+  out.sort((a,b)=>a.t-b.t);
+  return out.slice(-HMAX); // titik terakhir = terbaru
 }
 
 /* ---------------- loaders ---------------- */
@@ -401,14 +399,14 @@ async function loadHostEvents(){
   drawChart();updateNow();
 }
 // Total trafik sejak boot: counter absolut rx_bytes/tx_bytes dijumlahkan
-// dari sampel TERAKHIR per interface (urutan ASC → kemunculan terakhir
+// dari sampel TERBARU per interface (urutan DESC → kemunculan PERTAMA
 // yang terbaru). Interface tanpa counter diabaikan; bila tidak ada
 // satu pun counter dilaporkan, hasil null → "tidak tersedia".
 function netTotals(evs){
   const last={};
   (evs||[]).forEach(ev=>{
     const d=ev&&ev.data;
-    if(d&&d.iface!=null)last[String(d.iface)]=d;
+    if(d&&d.iface!=null&&last[String(d.iface)]==null)last[String(d.iface)]=d;
   });
   const keys=Object.keys(last);
   if(!keys.length)return null;
@@ -424,7 +422,7 @@ async function loadNetEvents(){
   const evs=await latestEvents("network.interface.stats",HMAX);
   hist.rx=seriesOf(evs,"rx_rate");
   hist.tx=seriesOf(evs,"tx_rate");
-  const last=evs&&evs.length?evs[evs.length-1]:null;
+  const last=evs&&evs.length?evs[0]:null;
   netIface=last&&last.data&&last.data.iface?String(last.data.iface):"";
   const tot=netTotals(evs);
   $("netSub").textContent=tot
@@ -523,7 +521,7 @@ function renderBattery(){
 }
 async function loadBattery(){
   const evs=await latestEvents("android.battery",1);
-  lastBattery=evs.length?evs[evs.length-1]:null;
+  lastBattery=evs.length?evs[0]:null;
   renderBattery();
 }
 function renderThermal(){
@@ -558,7 +556,7 @@ function renderThermal(){
 }
 async function loadThermal(){
   const evs=await latestEvents("thermal.metrics",1);
-  lastThermal=evs.length?evs[evs.length-1]:null;
+  lastThermal=evs.length?evs[0]:null;
   renderThermal();
 }
 function renderServices(){
@@ -576,7 +574,7 @@ function renderServices(){
 }
 async function loadServices(){
   const evs=await latestEvents("service.status",1);
-  lastServices=evs.length?evs[evs.length-1]:null;
+  lastServices=evs.length?evs[0]:null;
   renderServices();
 }
 // Feed aktivitas: 4 tipe event (proses + file), masing-masing limit=8

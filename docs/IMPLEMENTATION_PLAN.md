@@ -695,6 +695,39 @@ Struktur dapat berkembang berdasarkan kebutuhan implementasi, tetapi perubahan h
 - Baterai belum ditampilkan sampai Android collector (TDD §5.5) diimplementasikan.
     
 
+## Milestone 12: Extended Telemetry & Dashboard Panels
+
+**Objective:** Memperluas cakupan telemetry untuk kebutuhan operasional headless server (baterai, termal, layanan runit) dan menampilkan semuanya sebagai panel dashboard.
+
+### Tasks
+
+- Mengimplementasikan Android battery collector (TDD §5.5) via Termux:API (`termux-battery-status`): persentase, status pengisian, suhu, tegangan; event `android.battery`.
+    
+- Mengimplementasikan thermal collector: membaca zona termal yang dapat diakses dari `/sys/class/thermal/thermal_zone*` (nama + suhu °C); event `thermal.metrics`.
+    
+- Mengimplementasikan services collector untuk daftar layanan runit yang dikonfigurasi: status up/down dibaca dari keberadaan proses supervisi (`<svdir>/<nama>/supervise/`); event `service.status`.
+    
+- Menambahkan panel dashboard: baterai (persentase, charging, suhu), suhu zona teratas, status layanan, feed aktivitas terakhir (event proses/file terbaru), disk dalam GB, dan total trafik sejak boot.
+    
+- Feed aktivitas dan panel lain wajib menerapkan Honest Visibility: layanan/data yang tidak tersedia ditandai eksplisit, bukan nol palsu.
+    
+
+### Deliverables
+
+- Collector baterai, termal, dan services.
+    
+- Panel dashboard yang menampilkan seluruh telemetry baru.
+    
+
+### Definition of Done
+
+- Event baru mengalir ke storage dan API.
+    
+- Panel dashboard menampilkan baterai, termal, status layanan, dan feed aktivitas dari data live.
+    
+- Seluruh collector baru memiliki unit test hermetic yang lulus.
+    
+
 ---
 
 # 4. Dependency Matrix
@@ -713,6 +746,7 @@ Struktur dapat berkembang berdasarkan kebutuhan implementasi, tetapi perubahan h
 |M9 - Service Integration|M2-M8|
 |M10 - Testing|M9|
 |M11 - Dashboard|M8|
+|M12 - Extended Telemetry|M1, M8, M11|
 
 Milestone 2 sampai 6 dapat dikembangkan secara paralel setelah fondasi core agent stabil, selama kontrak interface telah disepakati.
 
@@ -895,6 +929,7 @@ test: add integration test suite
 |0.7.0|Background service integration|
 |0.8.0|Testing and optimization|
 |0.9.0|Dashboard|
+|0.9.1|Extended telemetry & dashboard panels|
 |1.0.0|MVP stable release|
 
 Versi merupakan target pengembangan dan dapat berubah sesuai hasil implementasi.

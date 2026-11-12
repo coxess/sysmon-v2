@@ -42,7 +42,7 @@ This project follows the principles of [Keep a Changelog](https://keepachangelog
 
 ### Planned
 
-- Android battery collector (TDD §5.5).
+- Extended telemetry: battery (Termux:API), thermal, runit services collectors + dashboard panels (M12).
 
 ### Added (implementation, 2026-11-11)
 

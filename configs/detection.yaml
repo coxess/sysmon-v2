@@ -73,6 +73,13 @@ process:
     - wc
     - tr
     - node
+    - aarch64-linux-a
+    - clang
+    - asm
+    - agent.test
+    - dashboard.test
+    - shellsource.tes
+    - storage.test
     - sv
     - ld.lld
     - adb

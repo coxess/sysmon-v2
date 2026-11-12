@@ -60,7 +60,7 @@ button{font:inherit}
 
 /* ---------- grid ---------- */
 .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
-.c-4{grid-column:span 4}.c-8{grid-column:span 8}
+.c-4{grid-column:span 4}.c-8{grid-column:span 8}.c-12{grid-column:span 12}
 .card{background:var(--surface);border:1px solid var(--line);
   border-radius:6px;padding:14px 16px;min-width:0}
 .card h2{font-size:11.5px;font-weight:500;color:var(--dim);
@@ -99,13 +99,30 @@ canvas.chart{width:100%;height:200px;display:block;margin-top:10px}
 .kv b{font-weight:500;text-align:right;overflow:hidden;text-overflow:ellipsis}
 .mono{font-family:var(--mono);font-size:12px}
 
+/* ---------- M12 panels: battery / thermal / services / feed ---------- */
+.bigrow{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.bigrow .dot{align-self:center}
+.chipgrid{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;
+  background:var(--sunken);border:1px solid var(--line-soft);border-radius:12px;
+  font-family:var(--mono);font-size:12px;color:var(--tx)}
+.feed{display:flex;flex-direction:column;min-width:0}
+.frow{display:flex;gap:10px;align-items:baseline;padding:3px 0;
+  border-bottom:1px solid var(--line-soft);font-family:var(--mono);font-size:12px;
+  min-width:0}
+.frow:last-child{border-bottom:0}
+.frow .ft{color:var(--faint);flex:none;font-variant-numeric:tabular-nums}
+.frow .fk{color:var(--acc);flex:none;font-size:11px;letter-spacing:.2px}
+.frow .fd{color:var(--dim);min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+
 /* ---------- states ---------- */
 .wait{color:var(--faint);font-size:12.5px;padding:6px 0}
 footer{color:var(--faint);font-size:11.5px;margin-top:16px;display:flex;
   gap:14px;flex-wrap:wrap;justify-content:center}
 
 @media(max-width:920px){
-  .c-4,.c-8{grid-column:span 12}
+  .c-4,.c-8,.c-12{grid-column:span 12}
   body{padding:14px 12px 24px}
 }
 </style>
@@ -156,6 +173,10 @@ footer{color:var(--faint);font-size:11.5px;margin-top:16px;display:flex;
       <div class="bar"><i id="diskBar" style="width:0%"></i></div>
       <div class="kv"><span>kapasitas</span><b id="diskSub">memuat…</b></div>
     </div>
+    <div class="tile">
+      <div class="tile-head"><span class="label">Jaringan</span><span class="tile-val" id="netV">–</span></div>
+      <div class="kv"><span>sejak boot ↓ / ↑</span><b id="netSub">memuat…</b></div>
+    </div>
   </div>
 
   <div class="card c-8">
@@ -168,7 +189,28 @@ footer{color:var(--faint);font-size:11.5px;margin-top:16px;display:flex;
     <div class="kv"><span>sumber data</span><b class="mono">/health · /api/v1/*</b></div>
     <div class="kv"><span>pembaruan</span><b>tiap 5 dtk</b></div>
     <div class="kv"><span>riwayat grafik</span><b>200 sampel terakhir</b></div>
-    <div class="kv"><span>baterai</span><b>tidak tersedia — collector Android belum ada</b></div>
+    <div class="kv"><span>panel ekstra</span><b>baterai · termal · layanan · aktivitas</b></div>
+    <div class="kv"><span>siklus panel ekstra</span><b>10 dtk · aktivitas 15 dtk</b></div>
+  </div>
+
+  <div class="card c-4">
+    <h2>Baterai</h2>
+    <div id="batteryPanel"><div class="wait">memuat…</div></div>
+  </div>
+
+  <div class="card c-4">
+    <h2>Termal</h2>
+    <div id="thermalPanel"><div class="wait">memuat…</div></div>
+  </div>
+
+  <div class="card c-4">
+    <h2>Layanan</h2>
+    <div id="servicesPanel"><div class="wait">memuat…</div></div>
+  </div>
+
+  <div class="card c-12">
+    <h2>Aktivitas</h2>
+    <div id="activityPanel"><div class="wait">memuat…</div></div>
   </div>
 
 </main>
@@ -186,6 +228,10 @@ footer{color:var(--faint);font-size:11.5px;margin-top:16px;display:flex;
      /api/v1/metrics                                  -> tile cpu/ram/disk/load
      /api/v1/events?type=host.metrics&limit=200       -> tren cpu%, mem%
      /api/v1/events?type=network.interface.stats      -> tren rx/tx rate
+     /api/v1/events?type=android.battery&limit=1      -> panel baterai
+     /api/v1/events?type=thermal.metrics&limit=1      -> panel termal
+     /api/v1/events?type=service.status&limit=1       -> panel layanan
+     /api/v1/events?type=proses&file (4 tipe, limit=8) -> feed aktivitas
      /api/v1/alerts?limit=20                          -> panel alert
    Token: diminta sekali, disimpan di localStorage ("sysmon_token"),
    dikirim sebagai Bearer pada setiap fetch; 401 menghapus token dan
@@ -200,6 +246,7 @@ let needToken=false,polling=false,authStop=false;
 let metric="cpu";
 let hist={cpu:[],mem:[],rx:[],tx:[]};       // {t:dtkEpoch, v:angka}, ASC
 let netIface="",lastMetrics=null,lastMetricsTs=null,healthStatus=null;
+let lastBattery=null,lastThermal=null,lastServices=null,tick=0;
 
 /* ---------------- helper ---------------- */
 function esc(s){
@@ -232,6 +279,20 @@ function setVal(el,v,unit){
 function setState(cls,txt){
   $("liveDot").className="dot"+(cls?" "+cls:"");$("liveTx").textContent=txt;
 }
+// Honest-visibility helpers untuk panel M12: pesan eksplisit, bukan nol palsu.
+function panelWait(id,msg){$(id).innerHTML='<div class="wait">'+esc(msg||"memuat…")+"</div>"}
+function panelUnavailable(id){panelWait(id,"tidak tersedia")}
+function eventAge(ev){
+  const ts=ev&&ev.timestamp?Date.parse(ev.timestamp):NaN;
+  return Number.isFinite(ts)?fmtAgo(Date.now()/1000-ts/1000):null;
+}
+function fmtTemp(v){return v==null?"tidak tersedia":round1(v)+" °C"}
+function fmtUA(ua){
+  if(ua==null)return"tidak tersedia";
+  const v=Number(ua);
+  if(!Number.isFinite(v))return"tidak tersedia";
+  return Math.abs(v)>=1000?round1(v/1000)+" mA":Math.round(v)+" µA";
+}
 
 /* ---------------- token flow ---------------- */
 function saveToken(t){
@@ -241,11 +302,11 @@ function saveToken(t){
 }
 function askToken(msg){
   const t=(prompt(msg||"Masukkan token API dashboard (Bearer):")||"").trim();
-  if(t){saveToken(t);needToken=false;$("tokBtn").classList.remove("needed");return true}
+  if(t){saveToken(t);needToken=false;$(".tokBtn").classList.remove("needed");return true}
   // pengguna membatalkan: jangan memunculkan prompt tiap 5 dtk —
   // tombol "token" di masthead menjadi jalur manual.
   needToken=true;saveToken(null);
-  $("tokBtn").classList.add("needed");
+  $(".tokBtn").classList.add("needed");
   return false;
 }
 function handleAuth(){
@@ -253,7 +314,7 @@ function handleAuth(){
   if(needToken){setState("warn","token diperlukan");return false}
   return askToken("Token ditolak (401). Masukkan token API yang benar:");
 }
-$("tokBtn").addEventListener("click",()=>{if(askToken("Ganti token API dashboard:"))poll()});
+$(".tokBtn").addEventListener("click",()=>{if(askToken("Ganti token API dashboard:"))poll()});
 
 /* ---------------- fetch API v2 ---------------- */
 async function api(path){
@@ -293,7 +354,7 @@ async function loadHealth(){
   const b=await api("/health");
   const d=b.data||{};
   healthStatus=d.status;
-  $("ver").textContent="agent v"+(d.version||"?");
+  $(".ver").textContent="agent v"+(d.version||"?");
   $("up").textContent=fmtUp(d.uptime_seconds);
 }
 function tileUnavailable(msg){
@@ -326,8 +387,12 @@ function renderMetrics(){
   $("memSub").textContent=(d.mem_used_mb!=null&&d.mem_total_mb!=null)
     ?d.mem_used_mb+" / "+d.mem_total_mb+" MB":"tidak tersedia";
   setVal($("diskV"),dk==null?null:round1(dk),"%");setBar("diskBar",clampPct(dk));
-  $("diskSub").textContent=d.disk_total_gb!=null
-    ?"total "+round1(d.disk_total_gb)+" GB":"tidak tersedia";
+  // Total dan terpakai dalam GB; terpakai diturunkan dari persen terukur
+  // (host.metrics tidak membawa disk_used_gb).
+  $("diskSub").textContent=(d.disk_total_gb!=null&&d.disk_used_pct!=null)
+    ?"terpakai "+round1(d.disk_total_gb*d.disk_used_pct/100)+" / "
+      +round1(d.disk_total_gb)+" GB"
+    :(d.disk_total_gb!=null?"total "+round1(d.disk_total_gb)+" GB":"tidak tersedia");
 }
 async function loadHostEvents(){
   const evs=await latestEvents("host.metrics",HMAX);
@@ -335,12 +400,38 @@ async function loadHostEvents(){
   hist.mem=seriesOf(evs,"mem_pct");
   drawChart();updateNow();
 }
+// Total trafik sejak boot: counter absolut rx_bytes/tx_bytes dijumlahkan
+// dari sampel TERAKHIR per interface (urutan ASC → kemunculan terakhir
+// yang terbaru). Interface tanpa counter diabaikan; bila tidak ada
+// satu pun counter dilaporkan, hasil null → "tidak tersedia".
+function netTotals(evs){
+  const last={};
+  (evs||[]).forEach(ev=>{
+    const d=ev&&ev.data;
+    if(d&&d.iface!=null)last[String(d.iface)]=d;
+  });
+  const keys=Object.keys(last);
+  if(!keys.length)return null;
+  let rx=0,tx=0,hasRx=false,hasTx=false;
+  keys.forEach(k=>{
+    const d=last[k];
+    if(d.rx_bytes!=null){rx+=Number(d.rx_bytes);hasRx=true}
+    if(d.tx_bytes!=null){tx+=Number(d.tx_bytes);hasTx=true}
+  });
+  return(hasRx||hasTx)?[rx,tx]:null;
+}
 async function loadNetEvents(){
   const evs=await latestEvents("network.interface.stats",HMAX);
   hist.rx=seriesOf(evs,"rx_rate");
   hist.tx=seriesOf(evs,"tx_rate");
   const last=evs&&evs.length?evs[evs.length-1]:null;
   netIface=last&&last.data&&last.data.iface?String(last.data.iface):"";
+  const tot=netTotals(evs);
+  $("netSub").textContent=tot
+    ?"↓ "+fmtBytes(tot[0])+" · ↑ "+fmtBytes(tot[1])
+    :"tidak tersedia";
+  const rxRate=last&&last.data&&last.data.rx_rate!=null?last.data.rx_rate:null;
+  setVal($("netV"),rxRate==null?null:fmtBytes(rxRate),"/s");
   drawChart();updateNow();
 }
 async function loadAlerts(){
@@ -384,6 +475,144 @@ $("alertPanel").addEventListener("click",e=>{
   const d=card.querySelector(".detail");if(d)d.style.display=open?"contents":"none";
   const da=card.querySelector(".dage");if(da)da.style.display=open?"none":"";
 });
+
+/* ---------------- M12 panels: baterai / termal / layanan / aktivitas ----------------
+   Semua panel M12 mengambil event terbaru per tipe lewat latestEvents()
+   (termasuk offset=total-limit saat total > limit). Cadence polling:
+   baterai + termal + layanan tiap 2 siklus (10 dtk), feed aktivitas tiap
+   3 siklus (15 dtk) — semuanya berubah lambat dibanding metrics; memutus
+   rantai fetch ini menjaga beban request tetap rendah di perangkat. */
+const BAT_STATUS={"charging":"mengisi daya","full":"penuh",
+  "discharging":"menggunakan baterai","not charging":"tidak mengisi",
+  "unknown":"tidak diketahui"};
+const BAT_HEALTH={"good":"baik","overheat":"overheat","dead":"rusak",
+  "over voltage":"tegangan berlebih","cold":"dingin"};
+function batPlugText(p){
+  if(p==null)return"";
+  if(p===true)return"tercolok";
+  if(p===false)return"tidak tercolok";
+  const s=String(p).toUpperCase();
+  if(s==="PLUGGED_AC")return"tercolok (AC)";
+  if(s==="PLUGGED_USB")return"tercolok (USB)";
+  if(s==="PLUGGED_WIRELESS")return"tercolok (nirkabel)";
+  if(s==="UNPLUGGED")return"tidak tercolok";
+  return String(p).toLowerCase();
+}
+function renderBattery(){
+  const d=lastBattery&&lastBattery.data?lastBattery.data:null;
+  // Absen maupun present:false → eksplisit "tidak tersedia" (bukan 0%).
+  if(!d||d.present===false||d.percentage==null){panelUnavailable("batteryPanel");return}
+  const st=String(d.status==null?"":d.status).toLowerCase();
+  const charging=st==="charging"||st==="full";
+  const sub=[BAT_STATUS[st]||(st?st:""),batPlugText(d.plugged)]
+    .filter(Boolean).map(esc).join(" · ");
+  const age=eventAge(lastBattery);
+  $("batteryPanel").innerHTML=
+    '<div class="bigrow"><div class="now">'+round1(d.percentage)+
+      "<small> %</small></div>"+
+      '<span class="dot'+(charging?" ok":"")+'"></span></div>'+
+    (sub?'<div class="nowsub">'+sub+"</div>":"")+
+    '<div class="kv"><span>suhu</span><b>'+fmtTemp(d.temperature_c)+"</b></div>"+
+    '<div class="kv"><span>tegangan</span><b>'+
+      (d.voltage_mv!=null?round1(d.voltage_mv/1000)+" V":"tidak tersedia")+"</b></div>"+
+    '<div class="kv"><span>arus</span><b>'+fmtUA(d.current_ua)+"</b></div>"+
+    '<div class="kv"><span>kesehatan</span><b>'+
+      (d.health?esc(BAT_HEALTH[String(d.health).toLowerCase()]
+        ||String(d.health).toLowerCase()):"tidak tersedia")+"</b></div>"+
+    (age?'<div class="kv"><span>pembaruan</span><b>'+esc(age)+" lalu</b></div>":"");
+}
+async function loadBattery(){
+  const evs=await latestEvents("android.battery",1);
+  lastBattery=evs.length?evs[evs.length-1]:null;
+  renderBattery();
+}
+function renderThermal(){
+  const d=lastThermal&&lastThermal.data?lastThermal.data:null;
+  const zones=d&&Array.isArray(d.zones)
+    ?d.zones.filter(z=>z&&(z.name!=null||z.temp_c!=null)):[];
+  if(!d||!zones.length){panelUnavailable("thermalPanel");return}
+  let hot=d.hottest_c;
+  if(hot==null){
+    zones.forEach(z=>{
+      if(z.temp_c!=null&&(hot==null||z.temp_c>hot))hot=z.temp_c;
+    });
+  }
+  if(hot==null){panelUnavailable("thermalPanel");return}
+  // 3 zona teratas berdasarkan suhu (tertinggi dulu).
+  const top=zones.slice().sort((a,b)=>
+    (b.temp_c!=null?b.temp_c:-Infinity)-(a.temp_c!=null?a.temp_c:-Infinity))
+    .slice(0,3);
+  const rows=top.map(z=>
+    '<div class="kv"><span>'+
+    esc(z.name!=null?String(z.name):"(tanpa nama)")+"</span><b>"+
+    (z.temp_c==null?"tidak tersedia":round1(z.temp_c)+" °C")+"</b></div>").join("");
+  // Ambang warna hanya presentasional: >=65 °C merah, >=50 °C kuning.
+  const col=hot>=65?" style=\"color:var(--bad)\"":
+            hot>=50?" style=\"color:var(--acc)\"":"";
+  const age=eventAge(lastThermal);
+  $("thermalPanel").innerHTML=
+    '<div class="bigrow"><div class="now"'+col+">"+round1(hot)+
+      "<small> °C</small></div></div>"+
+    '<div class="nowsub">zona teratas</div>'+rows+
+    (age?'<div class="kv"><span>pembaruan</span><b>'+esc(age)+" lalu</b></div>":"");
+}
+async function loadThermal(){
+  const evs=await latestEvents("thermal.metrics",1);
+  lastThermal=evs.length?evs[evs.length-1]:null;
+  renderThermal();
+}
+function renderServices(){
+  const d=lastServices&&lastServices.data?lastServices.data:null;
+  if(!d){panelUnavailable("servicesPanel");return}
+  const svcs=Array.isArray(d.services)?d.services:[];
+  if(!svcs.length){panelWait("servicesPanel","tidak ada layanan dikonfigurasi");return}
+  $("servicesPanel").innerHTML='<div class="chipgrid">'+svcs.map(s=>{
+    const name=s&&s.name!=null?String(s.name):"(tanpa nama)";
+    // up eksplisit hijau/merah; nilai tidak diketahui tetap abu-abu.
+    const cls=s&&s.up===true?" ok":s&&s.up===false?" bad":"";
+    return '<span class="chip"><span class="dot'+cls+'"></span>'+
+      esc(name)+"</span>";
+  }).join("")+"</div>";
+}
+async function loadServices(){
+  const evs=await latestEvents("service.status",1);
+  lastServices=evs.length?evs[evs.length-1]:null;
+  renderServices();
+}
+// Feed aktivitas: 4 tipe event (proses + file), masing-masing limit=8
+// via latestEvents, digabung lalu diurut menurun dan dipotong 8 baris
+// terakhir. Satu query per tipe dipilih karena parameter type hanya
+// menerima satu nilai.
+const FEED_TYPES=["process.started","process.stopped","file.created","file.modified"];
+function feedDetail(ev){
+  const d=ev&&ev.data?ev.data:{};
+  if(ev.event_type==="process.started"||ev.event_type==="process.stopped"){
+    const name=d.name!=null?String(d.name):"(tanpa nama)";
+    return name+(d.pid!=null?" · pid "+d.pid:"");
+  }
+  return d.path!=null?String(d.path):"(tanpa path)";
+}
+function renderFeed(items){
+  if(!items.length){panelWait("activityPanel","belum ada aktivitas tercatat");return}
+  $("activityPanel").innerHTML='<div class="feed">'+items.map(ev=>{
+    const t=new Date(Date.parse(ev.timestamp));
+    const hm=Number.isFinite(t.getTime())
+      ?("0"+t.getHours()).slice(-2)+":"+("0"+t.getMinutes()).slice(-2)+":"
+        +("0"+t.getSeconds()).slice(-2)
+      :"–";
+    const det=feedDetail(ev);
+    return '<div class="frow"><span class="ft">'+esc(hm)+"</span>"+
+      '<span class="fk">'+esc(String(ev.event_type||"?"))+"</span>"+
+      '<span class="fd" title="'+esc(det)+'">'+esc(det)+"</span></div>";
+  }).join("")+"</div>";
+}
+async function loadFeed(){
+  const lists=await Promise.all(FEED_TYPES.map(t=>latestEvents(t,8)));
+  const all=lists.flat().filter(ev=>ev&&ev.timestamp)
+    .sort((a,b)=>(Date.parse(b.timestamp)||0)-(Date.parse(a.timestamp)||0))
+    .slice(0,8);
+  renderFeed(all);
+}
 
 /* ---------------- chart (canvas 2d, gaya v1) ---------------- */
 function setupCanvas(cv){
@@ -484,10 +713,22 @@ async function pollOnce(){
   if(token){
     await guarded(loadMetrics,()=>tileUnavailable("gagal memuat"));
     await guarded(loadHostEvents,null);
-    await guarded(loadNetEvents,null);
+    await guarded(loadNetEvents,()=>{$("netSub").textContent="gagal memuat"});
     await guarded(loadAlerts,()=>{
       $("alertPanel").innerHTML='<div class="wait">gagal memuat alert</div>';
     });
+    // Panel M12: baterai/termal/layanan tiap 2 siklus (10 dtk),
+    // feed aktivitas tiap 3 siklus (15 dtk). tick=1 adalah siklus
+    // pertama sehingga kedua grup langsung terisi saat start.
+    tick++;
+    if((tick-1)%2===0){
+      await guarded(loadBattery,()=>panelWait("batteryPanel","gagal memuat"));
+      await guarded(loadThermal,()=>panelWait("thermalPanel","gagal memuat"));
+      await guarded(loadServices,()=>panelWait("servicesPanel","gagal memuat"));
+    }
+    if((tick-1)%3===0){
+      await guarded(loadFeed,()=>panelWait("activityPanel","gagal memuat"));
+    }
   }
   if(authStop)return; // prompt token sedang menunggu jawaban pengguna
   if(healthStatus==="running"){

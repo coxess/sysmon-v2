@@ -277,7 +277,23 @@ function setVal(el,v,unit){
   el.innerHTML=v==null?"–":String(v)+"<small>"+(unit||"")+"</small>";
 }
 function setState(cls,txt){
-  $("liveDot").className="dot"+(cls?" "+cls:"");$("liveTx").textContent=txt;
+  $("liveDot").className="dot"+(cls? " "+cls:"");$("liveTx").textContent=txt;
+}
+// --- Heartbeat klien: denyut 1 dtk di antara poll agar halaman terasa
+// hidup meski sampling agent 5-10 dtk (floor rish, TDD §5.6). Ticker ini
+// HANYA memperbarui teks umur + pulse, tidak pernah mem-fetch.
+// (lastMetricsTs dideklarasikan bersama state poll, baris state.)
+let hbPulse=0;
+function heartbeatTick(){
+  const dot=$("liveDot");
+  if(dot.classList.contains("ok")){
+    hbPulse=(hbPulse+1)%2;
+    dot.style.opacity=hbPulse?"0.35":"1";
+  }
+  if(lastMetricsTs!=null&&token&&!needToken){
+    const age=Date.now()/1000-lastMetricsTs/1000;
+    if(age<=POLL_MS/1000*3)setState("ok","live · "+fmtAgo(age)+" lalu");
+  }
 }
 // Honest-visibility helpers untuk panel M12: pesan eksplisit, bukan nol palsu.
 function panelWait(id,msg){$(id).innerHTML='<div class="wait">'+esc(msg||"memuat…")+"</div>"}
@@ -757,6 +773,7 @@ setState("","menghubungkan…");
 if(!token)askToken();
 poll();
 setInterval(poll,POLL_MS);
+setInterval(heartbeatTick,1000);
 </script>
 </body>
 </html>

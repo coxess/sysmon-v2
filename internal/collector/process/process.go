@@ -79,27 +79,44 @@ type procCollector struct {
 	procRoot string
 	interval time.Duration
 
+	// suppressedNames lists exact process names whose lifecycle events
+	// are never emitted. These are the agent's own monitoring
+	// toolchain (the rish call chain, runit supervision, pollers):
+	// without the filter they dominate the events table (measured:
+	// ~98% of process rows on the vivo production device) while
+	// carrying no security signal — unknown names still emit.
+	suppressedNames map[string]bool
+
 	mu        sync.Mutex
 	inventory map[procKey]procInfo
 }
 
 // New returns a process collector sampling the real /proc every
 // interval. A non-positive interval falls back to the TDD §10 default
-// of 5 seconds.
+// of 5 seconds. suppress names filter lifecycle events by exact name.
 func New(interval time.Duration) collector.Collector {
 	return NewWithRoot(defaultProcRoot, interval)
 }
 
 // NewWithRoot returns a process collector rooted at procRoot. Tests
 // inject a fake /proc tree so no real process namespace is touched.
-func NewWithRoot(procRoot string, interval time.Duration) collector.Collector {
+// suppress is the exact-name suppression list (nil or empty = filter
+// nothing).
+func NewWithRoot(procRoot string, interval time.Duration, suppress ...string) collector.Collector {
 	if interval <= 0 {
 		interval = defaultInterval
 	}
+	names := make(map[string]bool, len(suppress))
+	for _, n := range suppress {
+		if n != "" {
+			names[n] = true
+		}
+	}
 	return &procCollector{
-		procRoot:  procRoot,
-		interval:  interval,
-		inventory: make(map[procKey]procInfo),
+		procRoot:        procRoot,
+		interval:        interval,
+		suppressedNames: names,
+		inventory:       make(map[procKey]procInfo),
 	}
 }
 
@@ -130,6 +147,9 @@ func (c *procCollector) Collect(ctx context.Context) ([]event.Event, error) {
 	events := make([]event.Event, 0)
 	for _, s := range samples {
 		if _, known := c.inventory[s.key]; !known {
+			if c.suppressedNames[s.info.name] {
+				continue
+			}
 			events = append(events, c.processEvent(event.TypeProcessStarted, s.key, s.info))
 		}
 	}
@@ -140,6 +160,9 @@ func (c *procCollector) Collect(ctx context.Context) ([]event.Event, error) {
 	}
 	for key, info := range c.inventory {
 		if _, alive := seen[key]; !alive {
+			if c.suppressedNames[info.name] {
+				continue
+			}
 			events = append(events, c.processEvent(event.TypeProcessStopped, key, info))
 		}
 	}

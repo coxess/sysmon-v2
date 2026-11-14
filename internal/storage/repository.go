@@ -242,6 +242,24 @@ func (s *Store) DeleteAlertsOlderThan(ctx context.Context, cutoff time.Time) (in
 	return n, nil
 }
 
+// CheckpointWAL flushes the write-ahead log back into the main
+// database file and truncates it. Retention deletes free pages inside
+// the database but the on-disk file keeps its size (and the WAL keeps
+// growing) until a checkpoint runs, so large retention sweeps call
+// this to actually return disk space.
+func (s *Store) CheckpointWAL(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("storage: wal checkpoint: %w", err)
+	}
+	// TRUNCATE mode blocks until every reader is out of the WAL; with
+	// the single-connection pool there are no concurrent readers, so
+	// this completes promptly.
+	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return fmt.Errorf("storage: wal checkpoint: %w", err)
+	}
+	return nil
+}
+
 // buildCountQuery builds a SELECT COUNT(*) query with the same WHERE
 // conditions buildListQuery applies, for exact pagination totals.
 func buildCountQuery(typeCol string, types, severities []string,

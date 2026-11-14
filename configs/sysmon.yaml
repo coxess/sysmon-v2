@@ -24,6 +24,13 @@ telegram:
   enabled: false
   chat_id: ""
 
+# Exact process names whose lifecycle events are NOT stored. These are
+# the monitoring toolchain itself (rish chain, runit supervision,
+# pollers) — measured ~98% of all process rows with zero security
+# signal. Unknown process names are always emitted.
+process_suppression:
+  names: []
+
 retention:
   days: 7
 

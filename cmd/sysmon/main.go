@@ -64,8 +64,17 @@ const fsScanInterval = 60 * time.Second
 // name beneath it.
 const runitServiceDir = "/data/data/com.termux/files/usr/var/service"
 
-// retentionInterval is how often the retention policy runs.
+// retentionInterval is how often the retention policy runs. The first
+// sweep runs immediately at startup (see runRetentionSweep) so a
+// freshly restarted agent still enforces retention; the ticker only
+// schedules the follow-ups.
 const retentionInterval = time.Hour
+
+// walCheckpointThreshold is the minimum number of rows removed by a
+// retention sweep before the sweeper runs a WAL checkpoint. Large
+// deletes leave the WAL bloated and the main DB file only shrinks on
+// checkpoint; tiny sweeps skip the cost.
+const walCheckpointThreshold = 1000
 
 // apiShutdownTimeout bounds the graceful API drain on shutdown.
 const apiShutdownTimeout = 5 * time.Second
@@ -142,7 +151,9 @@ func run() int {
 	)
 
 	agent.Register(hostcollector.New(src, time.Duration(cfg.Sampling.HostSec)*time.Second))
-	agent.Register(proccollector.New(time.Duration(cfg.Sampling.ProcessSec) * time.Second))
+	agent.Register(proccollector.NewWithRoot("/proc",
+		time.Duration(cfg.Sampling.ProcessSec)*time.Second,
+		cfg.ProcessSuppression.Names...))
 	agent.Register(netcollector.New(src, time.Duration(cfg.Sampling.NetworkSec)*time.Second))
 	agent.Register(fscollector.New(cfg.Filesystem.Paths, cfg.DataDir, fsScanInterval))
 
@@ -157,6 +168,9 @@ func run() int {
 	defer stop()
 
 	// Retention loop (M6 exposes the deletes; the schedule lives here).
+	// The first sweep runs immediately: a ticker-only loop leaves a
+	// freshly restarted agent up to an hour behind on retention, and a
+	// device that reboots every few hours could grow the DB unbounded.
 	go retentionLoop(ctx, store, time.Duration(cfg.Retention.Days)*24*time.Hour, log)
 
 	// REST API.
@@ -212,8 +226,20 @@ func persist(ctx context.Context, store *storage.Store, ev event.Event, log *slo
 }
 
 // retentionLoop deletes events and alerts older than maxAge on every
-// tick until ctx is cancelled.
+// tick until ctx is cancelled. The first sweep runs immediately at
+// startup, before the first tick, so restarts never postpone
+// enforcement; each sweep that removed a large batch also truncates
+// the WAL so the on-disk database file actually shrinks.
 func retentionLoop(ctx context.Context, store *storage.Store, maxAge time.Duration, log *slog.Logger) {
+	runSweep := func() {
+		removed := runRetentionSweep(ctx, store, maxAge, log)
+		if removed >= walCheckpointThreshold {
+			if err := store.CheckpointWAL(ctx); err != nil {
+				log.Warn("wal checkpoint failed", "error", err)
+			}
+		}
+	}
+	runSweep()
 	ticker := time.NewTicker(retentionInterval)
 	defer ticker.Stop()
 	for {
@@ -221,19 +247,33 @@ func retentionLoop(ctx context.Context, store *storage.Store, maxAge time.Durati
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			runSweep()
 		}
-		cutoff := time.Now().Add(-maxAge)
-		if n, err := store.DeleteEventsOlderThan(ctx, cutoff); err != nil {
-			log.Warn("event retention failed", "error", err)
-		} else if n > 0 {
+	}
+}
+
+// runRetentionSweep deletes expired events and alerts once and returns
+// the total number of rows removed.
+func runRetentionSweep(ctx context.Context, store *storage.Store, maxAge time.Duration, log *slog.Logger) int64 {
+	cutoff := time.Now().Add(-maxAge)
+	var removed int64
+	if n, err := store.DeleteEventsOlderThan(ctx, cutoff); err != nil {
+		log.Warn("event retention failed", "error", err)
+	} else {
+		removed += n
+		if n > 0 {
 			log.Info("retention deleted events", "count", n)
 		}
-		if n, err := store.DeleteAlertsOlderThan(ctx, cutoff); err != nil {
-			log.Warn("alert retention failed", "error", err)
-		} else if n > 0 {
+	}
+	if n, err := store.DeleteAlertsOlderThan(ctx, cutoff); err != nil {
+		log.Warn("alert retention failed", "error", err)
+	} else {
+		removed += n
+		if n > 0 {
 			log.Info("retention deleted alerts", "count", n)
 		}
 	}
+	return removed
 }
 
 // logLevel reads the log level from the environment (default info).

@@ -81,17 +81,28 @@ type Services struct {
 	Names []string `yaml:"names"`
 }
 
+// ProcessSuppression lists exact process names whose lifecycle events
+// (process.started / process.stopped) the process collector never
+// emits. The names are the agent's own monitoring toolchain, measured
+// to dominate the events table without carrying security signal.
+type ProcessSuppression struct {
+	// Names are exact /proc/<pid>/stat comm names (the short name,
+	// not the full command line). Unknown names are always emitted.
+	Names []string `yaml:"names"`
+}
+
 // Config is the root configuration. Sections use the fixed contract
 // names shared with sibling modules.
 type Config struct {
-	Server      Server      `yaml:"server"`
-	Sampling    Sampling    `yaml:"sampling"`
-	Filesystem  Filesystem  `yaml:"filesystem"`
-	Telegram    Telegram    `yaml:"telegram"`
-	Retention   Retention   `yaml:"retention"`
-	ShellSource ShellSource `yaml:"shell_source"`
-	Services    Services    `yaml:"services"`
-	DataDir     string      `yaml:"data_dir"`
+	Server             Server             `yaml:"server"`
+	Sampling           Sampling           `yaml:"sampling"`
+	Filesystem         Filesystem         `yaml:"filesystem"`
+	Telegram           Telegram           `yaml:"telegram"`
+	Retention          Retention          `yaml:"retention"`
+	ShellSource        ShellSource        `yaml:"shell_source"`
+	Services           Services           `yaml:"services"`
+	ProcessSuppression ProcessSuppression `yaml:"process_suppression"`
+	DataDir            string             `yaml:"data_dir"`
 }
 
 // Load reads the YAML file at path and returns a Config with defaults

@@ -5,6 +5,11 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -381,5 +386,57 @@ func TestRetentionDeletes(t *testing.T) {
 	}
 	if len(alerts) != 1 || alerts[0].ID != "new-a" {
 		t.Errorf("remaining alerts = %v, want [new-a]", alerts)
+	}
+}
+
+// TestCheckpointWALTruncatesLog verifies the WAL file physically
+// shrinks to zero after CheckpointWAL: retention deletes free pages
+// but only a checkpoint returns disk space, so a failed/no-op
+// checkpoint would silently grow the on-disk footprint.
+func TestCheckpointWALTruncatesLog(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sysmon.db")
+	s, err := New(path, nil)
+	if err != nil {
+		t.Fatalf("New(%s): %v", path, err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	// Write and delete a batch so the WAL has real content to flush.
+	base := time.Now().Truncate(time.Second)
+	batch := make([]event.Event, 0, 50)
+	for i := 0; i < 50; i++ {
+		batch = append(batch, eventFixture(fmt.Sprintf("cp-%d", i),
+			event.TypeHostMetrics, event.SeverityInfo,
+			base.Add(time.Duration(i)*time.Second), nil))
+	}
+	if err := s.InsertEvents(ctx, batch); err != nil {
+		t.Fatalf("InsertEvents: %v", err)
+	}
+	if _, err := s.DeleteEventsOlderThan(ctx, base.Add(time.Hour)); err != nil {
+		t.Fatalf("DeleteEventsOlderThan: %v", err)
+	}
+
+	walPath := path + "-wal"
+	before, err := os.Stat(walPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stat WAL: %v", err)
+	}
+	if before != nil && before.Size() > 0 {
+		if err := s.CheckpointWAL(ctx); err != nil {
+			t.Fatalf("CheckpointWAL: %v", err)
+		}
+		after, err := os.Stat(walPath)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("stat WAL after checkpoint: %v", err)
+		}
+		if after != nil && after.Size() > 0 {
+			t.Errorf("WAL size after checkpoint = %d, want 0 (truncated)", after.Size())
+		}
+	}
+	// Data operations still work after a checkpoint.
+	n, err := s.CountEvents(ctx, Filter{})
+	if err != nil || n != 0 {
+		t.Errorf("CountEvents after checkpoint = %d, %v; want 0, nil", n, err)
 	}
 }

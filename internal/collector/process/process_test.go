@@ -131,6 +131,60 @@ func TestFirstCollectEmitsStartedEvents(t *testing.T) {
 	}
 }
 
+func TestSuppressedNamesNeverEmit(t *testing.T) {
+	root := t.TempDir()
+	sleep := "sleep 60"
+	// "rish" is on the suppression list, "init" is not.
+	writeProcEntry(t, root, 10, "rish", "S", 100, &sleep)
+	writeProcEntry(t, root, 20, "init", "S", 200, &sleep)
+
+	c := NewWithRoot(root, time.Second, "rish", "bin_rish_env", "")
+	events, err := c.Collect(context.Background())
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1 (only init)", len(events))
+	}
+	if ev := startedByPID(t, events, 20); ev.Type != event.TypeProcessStarted {
+		t.Errorf("emitted event for pid 20 = %q, want process.started", ev.Type)
+	}
+	for _, ev := range events {
+		if ev.Data["name"] == "rish" {
+			t.Errorf("suppressed name rish was emitted")
+		}
+	}
+
+	// Vanishing suppressed process must not emit process.stopped either.
+	if err := os.RemoveAll(filepath.Join(root, "10")); err != nil {
+		t.Fatalf("remove rish: %v", err)
+	}
+	events, err = c.Collect(context.Background())
+	if err != nil {
+		t.Fatalf("second Collect: %v", err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("got %d events after rish vanished, want 0", len(events))
+	}
+
+	// Suppressed names stay tracked in inventory: they never emit even
+	// when they later disappear.
+	if err := os.RemoveAll(filepath.Join(root, "20")); err != nil {
+		t.Fatalf("remove init: %v", err)
+	}
+	events, err = c.Collect(context.Background())
+	if err != nil {
+		t.Fatalf("third Collect: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events after init vanished, want 1 stopped", len(events))
+	}
+	if events[0].Type != event.TypeProcessStopped || events[0].Data["name"] != "init" {
+		t.Errorf("event = (%q, %v), want (process.stopped, init)",
+			events[0].Type, events[0].Data["name"])
+	}
+}
+
 func TestParseStatCommWithSpacesAndParens(t *testing.T) {
 	// comm may contain spaces and parentheses; the name spans from
 	// the first '(' to the LAST ')' so parens inside comm survive.

@@ -73,6 +73,7 @@ process:
     - wc
     - tr
     - node
+    - node-MainThread
     - aarch64-linux-a
     - clang
     - asm

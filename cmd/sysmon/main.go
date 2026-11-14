@@ -76,6 +76,14 @@ const retentionInterval = time.Hour
 // checkpoint; tiny sweeps skip the cost.
 const walCheckpointThreshold = 1000
 
+// vacuumThreshold is the minimum number of rows removed by a sweep
+// before the sweeper also runs VACUUM. DELETE frees pages inside the
+// database file but keeps them reserved; only VACUUM returns the space
+// to the filesystem. Steady-state sweeps stay far below this (hourly
+// deletes roughly equal the hourly insert), so the cost is paid once
+// when a policy change or long outage leaves a huge expired backlog.
+const vacuumThreshold = 100000
+
 // apiShutdownTimeout bounds the graceful API drain on shutdown.
 const apiShutdownTimeout = 5 * time.Second
 
@@ -236,6 +244,13 @@ func retentionLoop(ctx context.Context, store *storage.Store, maxAge time.Durati
 		if removed >= walCheckpointThreshold {
 			if err := store.CheckpointWAL(ctx); err != nil {
 				log.Warn("wal checkpoint failed", "error", err)
+			}
+		}
+		if removed >= vacuumThreshold {
+			if err := store.Vacuum(ctx); err != nil {
+				log.Warn("vacuum failed", "error", err)
+			} else {
+				log.Info("vacuum reclaimed space", "rows_removed", removed)
 			}
 		}
 	}

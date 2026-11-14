@@ -260,6 +260,22 @@ func (s *Store) CheckpointWAL(ctx context.Context) error {
 	return nil
 }
 
+// Vacuum rebuilds the database file, returning free pages to the
+// filesystem. DELETE keeps freed pages reserved for future inserts,
+// which is right for steady-state churn but wrong after a massive
+// retention sweep: the file would stay at its high-water size forever.
+// Vacuum rewrites the whole file and can take seconds on mobile
+// storage, so only retention sweeps above the vacuum threshold call it.
+func (s *Store) Vacuum(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("storage: vacuum: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+		return fmt.Errorf("storage: vacuum: %w", err)
+	}
+	return nil
+}
+
 // buildCountQuery builds a SELECT COUNT(*) query with the same WHERE
 // conditions buildListQuery applies, for exact pagination totals.
 func buildCountQuery(typeCol string, types, severities []string,

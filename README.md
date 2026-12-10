@@ -8,7 +8,7 @@
 
 ## Why
 
-A headless Android phone (e.g. a Vivo V2029 without a screen) makes a surprisingly capable mini-server: Termux + runit supervise nginx / php-fpm / gateways, and **sysmon-v2 is the observability layer** — polling `/proc` and sysfs directly, exposing a clean JSON API over HTTP, keeping a bounded history on disk, and pushing alerts to Telegram. Zero npm dependencies, one process, ~10 MB RSS.
+A headless Android phone (e.g. a Vivo V2029 without a screen) makes a surprisingly capable mini-server: Termux + runit supervise nginx / php-fpm / gateways, and **sysmon-v2 is the observability layer** — polling `/proc` and sysfs directly, exposing a clean JSON API over HTTP, keeping a bounded history on disk, and pushing alerts to Telegram. Zero npm dependencies, one process.
 
 ```
 ┌──────────────┐   HTTP    ┌───────────────────────────────┐
@@ -120,12 +120,30 @@ All configuration is environment-driven — no config files to edit, friendly to
 - Retention is enforced in-memory on every push (time window + `SYSMON_HISTORY_MAX_POINTS`) and re-applied when reloading after a restart, so the file can never grow unbounded.
 - `SIGINT`/`SIGTERM` flush and close cleanly — safe under runit's default stop signals.
 
+## Project structure
+
+```text
+src/
+  server.js      entry point: config, poller, HTTP server, signal handling
+  config.js      environment variables → validated config
+  collectors.js  CPU, memory, disk, load, temperature, battery, uptime from /proc and /sys
+  store.js       JSONL history with time + point-count retention
+  alerts.js      threshold alerts: hysteresis, cooldown, recovery
+  probes.js      TCP endpoint checks
+  http.js        minimal router, auth, JSON responses
+  routes.js      API endpoints
+test/            node:test suites, one per module
+deploy/runit/    runit service script for Termux
+```
+
 ## Development
 
 ```bash
-node --test test/          # unit + API tests, no deps needed
-node --watch src/server.js # local dev with hot reload
+npm test                   # same as CI: node --test test/*.test.js
+npm run dev                # node --watch src/server.js
 ```
+
+CI runs the test suite on Node 18, 20, 22 and 24, plus a syntax check of every file in `src/`.
 
 The test suite covers the collectors against the real `/proc`/`/sys` interfaces, store retention math, alert hysteresis/cooldown state machine, and the HTTP surface (auth, pagination, 404) via an in-process server.
 
@@ -145,4 +163,4 @@ The test suite covers the collectors against the real `/proc`/`/sys` interfaces,
 
 ## License
 
-[MIT](LICENSE) © coxess
+[MIT](LICENSE) © Alfi Irfandiari ([@coxess](https://github.com/coxess))

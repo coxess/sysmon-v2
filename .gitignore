@@ -1,5 +1,5 @@
-node_modules/
-data/
-*.log
-.env
-.DS_Store
+/bin/
+/data/
+*.db
+*.db-journal
+configs/*local*.yaml

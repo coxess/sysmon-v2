@@ -1,0 +1,109 @@
+# Detection engine rules for Android Sysmon (Implementation Plan
+# Milestone 7). Loaded at startup by internal/detection.LoadRules.
+# Missing fields fall back to the package defaults: CPU and memory
+# thresholds 90% (critical 95%), streak 3 ticks, cooldown 10 ticks,
+# empty process allowlist.
+#
+# The engine only reports. It never terminates processes, deletes
+# files or changes system state (TDD §9).
+
+file_integrity:
+  # A monitored file whose hash no longer matches the baseline raises
+  # a HIGH file.integrity.changed event and alert.
+  enabled: true
+
+process:
+  enabled: true
+  # Exact process names allowed to start without raising a MEDIUM
+  # process.anomaly alert. An empty allowlist reports every started
+  # process.
+  allowlist:
+    - sh
+    - bash
+    - ash
+    - dash
+    - tmux
+    - sshd
+    - ssh
+    - scp
+    - rsync
+    - git
+    - go
+    - gofmt
+    - curl
+    - wget
+    - tail
+    - less
+    - grep
+    - find
+    - tar
+    - gzip
+    - bin_rish_env
+    - rish
+    - app_process
+    - main
+    - sysmon
+    - python
+    - python3
+    - run
+    - runsv
+    - runsvdir
+    - svlogger
+    - svlogd
+    - sshd-session
+    - nginx
+    - php-fpm
+    - mysqld
+    - mariadbd
+    - mkdir
+    - df
+    - getprop
+    - dirname
+    - termux-battery-
+    - termux-api
+    - sleep
+    - cat
+    - head
+    - od
+    - sort
+    - awk
+    - sed
+    - xargs
+    - tee
+    - wc
+    - tr
+    - node
+    - node-MainThread
+    - aarch64-linux-a
+    - clang
+    - asm
+    - agent.test
+    - dashboard.test
+    - shellsource.tes
+    - storage.test
+    - sv
+    - ld.lld
+    - adb
+    - next-server (v1
+    - compile
+    - link
+    - vet
+    - codebase-memory
+
+resource:
+  # An alert fires after threshold_pct is exceeded for `streak`
+  # consecutive ticks. While the breach continues, repeat alerts are
+  # suppressed for `cooldown` ticks. Sustained use at or above
+  # critical_pct escalates the alert to HIGH; otherwise it is MEDIUM.
+  cpu:
+    enabled: true
+    threshold_pct: 90
+    critical_pct: 95
+    streak: 3
+    cooldown: 10
+  mem:
+    enabled: true
+    threshold_pct: 90
+    critical_pct: 95
+    streak: 3
+    cooldown: 10

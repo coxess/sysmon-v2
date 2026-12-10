@@ -1,166 +1,170 @@
-# sysmon-v2
-
-**Self-hosted system monitor for edge devices** — a dependency-free REST API that tracks CPU, memory, disk, temperature, and uptime on anything that runs Node.js ≥ 18. Built and battle-tested on Android/Termux, where heavier stacks (Prometheus, Zabbix) are impractical.
+# sysmon v3: Android Sysmon
 
 [![CI](https://github.com/coxess/sysmon-v2/actions/workflows/ci.yml/badge.svg)](https://github.com/coxess/sysmon-v2/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%E2%89%A518-green)](package.json)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Go](https://img.shields.io/badge/go-1.27-00add8)
+![Platform: Android / Termux](https://img.shields.io/badge/platform-Android%20%C2%B7%20Termux-3ddc84)
 
-## Why
+A monitoring and security telemetry agent for Android phones used as headless servers.
+One Go binary collects host, process, network, filesystem, battery, thermal and service
+telemetry, stores it as events in SQLite, runs detection rules, pushes alerts to Telegram,
+and serves an authenticated REST API with a built-in web dashboard. No root.
 
-A headless Android phone (e.g. a Vivo V2029 without a screen) makes a surprisingly capable mini-server: Termux + runit supervise nginx / php-fpm / gateways, and **sysmon-v2 is the observability layer** — polling `/proc` and sysfs directly, exposing a clean JSON API over HTTP, keeping a bounded history on disk, and pushing alerts to Telegram. Zero npm dependencies, one process.
+It runs in production on a vivo Y20s (Android 12, no screen) that also serves my
+[portfolio](https://github.com/coxess/portofolio); the live CPU, memory, disk and uptime
+figures on that site come from this agent's `/api/v1/metrics`.
 
-```
-┌──────────────┐   HTTP    ┌───────────────────────────────┐
-│  dashboards  │──────────▶│  sysmon-v2 (Node, no deps)    │
-│  curl / CI   │           │  ┌─────────┐  ┌────────────┐  │──▶ Telegram
-└──────────────┘           │  │ poller  │─▶│ history    │  │    (down/CPU/
-                           │  └─────────┘  │ JSONL file │  │     RAM alerts)
-                           │  ┌─────────┐  └────────────┘  │
-                           │  │ probes  │──▶ TCP endpoints │
-                           │  └─────────┘                  │
-                           └───────────────────────────────┘
-```
+> This is the third generation. v1 was a Python script, v2 the Node.js API now kept on the
+> [`node-v2`](https://github.com/coxess/sysmon-v2/tree/node-v2) branch. v3 replaced it in
+> production on 2026-11-12 after a parallel run (see [CHANGELOG](CHANGELOG.md)).
 
 ## Features
 
-- **Live status** — CPU (via `/proc/stat` deltas), memory (`MemAvailable`-aware, correct on Android), per-mount disk usage, load average, SoC temperature, battery, uptime.
-- **History** — JSONL persistence that survives restarts, bounded by time *and* point count; min/max/avg aggregates per retention window.
-- **Alerts** — CPU / RAM / disk / temperature thresholds with hysteresis (N consecutive breaches) and per-kind cooldown; **Telegram** push for fire + recovery.
-- **Endpoint probes** — periodic TCP connect checks (e.g. gateway `:53`, web `:443`) with up/down recovery notifications.
-- **Token auth** — optional `Authorization: Bearer` gate on every route; `/healthz` stays open for supervisors.
-- **Zero dependencies** — no npm install, no build step, no native modules. Runs on Termux out of the box.
+| Area | What it does |
+| --- | --- |
+| Host | CPU (via Shizuku `rish`, cross-UID), memory, `/data` storage, load, uptime |
+| Processes | inventory and start/stop events; identity is pid + start time, so a reused PID is not mistaken for the same process; noise allowlist |
+| Network | per-interface rx/tx rates, survives counter resets |
+| Filesystem | SHA-256 integrity baseline for configured paths; changes become events, no silent re-baseline |
+| Android | battery (Termux:API), thermal zones, runit service states |
+| Detection | file integrity, process allowlist, resource thresholds with streak and cooldown (`configs/detection.yaml`) |
+| Storage | SQLite (pure Go, no cgo), versioned migrations, batch inserts, retention with WAL checkpoint and auto-VACUUM |
+| Alerts | Telegram notifications, delivery logged |
+| API | Bearer auth, standard response envelope, SQL-backed pagination, newest first |
+| Dashboard | single HTML file embedded with `go:embed` at `GET /`, no external assets |
 
-## Quick start
+Unavailable telemetry is reported as unavailable, never as zero.
+
+## Architecture
+
+```text
+   collectors: host, process, network, filesystem, battery, thermal, services
+        │        (shared rish shell source: one call per tick, cached)
+        ▼
+   bounded event pipeline ── dropped-event counter
+        │
+   ┌────┴─────────────┬───────────────────┐
+   ▼                  ▼                   ▼
+SQLite store     detection engine ──▶ Telegram alerts
+(retention)
+   │
+   ▼
+REST API + dashboard (net/http, Bearer auth) ◀── Tailscale / nginx
+```
+
+## Quick start (Termux)
 
 ```bash
-git clone https://github.com/coxess/sysmon-v2.git
-cd sysmon-v2
-SYSMON_PORT=4120 node src/server.js
+pkg install golang
+git clone https://github.com/coxess/sysmon-v2.git && cd sysmon-v2
+go build -o bin/sysmon ./cmd/sysmon
+
+export SYSMON_API_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+export SYSMON_CONFIG=configs/sysmon.yaml SYSMON_RULES=configs/detection.yaml
+./bin/sysmon
+curl -s localhost:8765/health
+curl -s -H "Authorization: Bearer $SYSMON_API_TOKEN" localhost:8765/api/v1/metrics
 ```
 
-```bash
-$ curl -s localhost:4120/healthz
-{"ok":true,"uptimeS":3}
+CPU and cross-UID process data need [Shizuku](https://shizuku.rikka.app/) with `rish` set up;
+without it those readings are reported as unavailable.
 
-$ curl -s localhost:4120/api/v1/status | jq .cpu
-{ "pct": 12.4, "cores": 8, "model": "AArch64 Processor rev 4", "load": { "l1": 0.42, … } }
+### As a runit service
+
+```sh
+#!/data/data/com.termux/files/usr/bin/sh
+# $PREFIX/var/service/sysmon-v2/run
+export SYSMON_API_TOKEN="$(cat "$HOME/.sysmon-v2/token.txt")"
+export SYSMON_CONFIG="$HOME/.sysmon-v2/sysmon.yaml"
+export SYSMON_RULES="$HOME/.sysmon-v2/detection.yaml"
+exec "$HOME/.sysmon-v2/bin/sysmon" 2>&1
 ```
 
-### Termux (Android) with runit
-
-```bash
-# once
-mkdir -p ~/service/sysmon && cp deploy/runit/service.run ~/service/sysmon/run
-# env lives in ~/.config/sysmon/env (see .env.example)
-sv up sysmon   # or: runsv ~/service/sysmon
-```
-
-`deploy/runit/service.run` sets `SYSMON_HOME` to the project dir and executes Node from Termux's prefix — no root required.
-
-## API
-
-All routes return JSON. When `SYSMON_API_TOKEN` is set, every route except `GET /healthz` requires `Authorization: Bearer <token>`.
-
-| Route | Description |
-|---|---|
-| `GET /healthz` | Liveness for supervisors — no auth. |
-| `GET /` | Service metadata + route index. |
-| `GET /api/v1/status` | One-shot live sample (fresh CPU delta + last stored point + alert state). |
-| `GET /api/v1/history?points=720&since=<epoch-ms>` | Stored time series (bounded, newest N). |
-| `GET /api/v1/stats` | min / max / avg over the retention window. |
-| `GET /api/v1/alerts` | Thresholds + live breach state per alert kind. |
-| `GET /api/v1/endpoints` | Probe configs and last results (`up`/`down`/`pending`, latency). |
-| `GET /api/v1/uptime` | Device uptime, boot time, and service uptime. |
-
-<details>
-<summary>Example: <code>/api/v1/status</code></summary>
-
-```json
-{
-  "host": "vivo-v2029",
-  "ts": 1763900000000,
-  "cpu": { "pct": 12.4, "cores": 8, "model": "AArch64 Processor rev 4", "load": { "l1": 0.4, "l5": 0.3, "l15": 0.2 } },
-  "memory": { "totalBytes": 3992977408, "availableBytes": 1480000000, "usedBytes": 2512977408, "usedPct": 62.9 },
-  "disks": [{ "mount": "/", "totalBytes": 53687091200, "freeBytes": 21474836480, "usedBytes": 32212254720, "usedPct": 60.0 }],
-  "temperatureC": 38.6,
-  "battery": { "percent": 87, "status": "Discharging" },
-  "uptimeS": 864000,
-  "poller": { "intervalMs": 10000, "lastSampleAt": 1763899990000, "storedPoints": 17280 },
-  "alerts": { "cpu": { "active": false, "consecutive": 0, "lastValue": null, "lastFiredAt": null } }
-}
-```
-</details>
+Keep the token out of the run script itself; read it from a file with mode 600.
 
 ## Configuration
 
-All configuration is environment-driven — no config files to edit, friendly to `runsvenv`/`supervise` setups. See [`.env.example`](.env.example) for the full list; the essentials:
+Secrets come only from the environment; config files hold no tokens.
 
-| Variable | Default | Description |
-|---|---|---|
-| `SYSMON_PORT` | `4120` | HTTP listen port. |
-| `SYSMON_HOST` | `0.0.0.0` | Bind address; set `127.0.0.1` behind nginx. |
-| `SYSMON_SAMPLE_INTERVAL_MS` | `10000` | Poller cadence (≥ 1000). |
-| `SYSMON_RETENTION_HOURS` | `48` | History kept on disk. |
-| `SYSMON_API_TOKEN` | *(unset)* | When set, gates all API routes behind Bearer auth. |
-| `SYSMON_TELEGRAM_TOKEN` / `SYSMON_TELEGRAM_CHAT_ID` | *(unset)* | Telegram alert delivery (log-only when unset). |
-| `SYSMON_CPU_ALERT_PCT` | `90` | CPU alert threshold, % busy. |
-| `SYSMON_MEM_ALERT_PCT` | `90` | Memory alert threshold, % used. |
-| `SYSMON_DISK_ALERT_PCT` | `90` | Disk alert threshold (first mount), % used. |
-| `SYSMON_TEMP_ALERT_C` | `80` | SoC temperature alert, °C. |
-| `SYSMON_ALERT_CONSECUTIVE` | `3` | Consecutive breaches before firing (hysteresis). |
-| `SYSMON_ALERT_COOLDOWN_MS` | `600000` | Min interval between re-notifications per kind. |
-| `SYSMON_ENDPOINTS` | *(unset)* | TCP probes: `gw=192.168.1.1:53:30,web=example.com:443:60`. |
-| `SYSMON_DISK_MOUNTS` | `/` | Comma-separated mounts to report. |
-| `SYSMON_HOST_LABEL` | hostname | Name used in API payloads and alert messages. |
+| Variable | Purpose |
+| --- | --- |
+| `SYSMON_API_TOKEN` | Bearer token for `/api/v1/*` (required) |
+| `SYSMON_TELEGRAM_BOT_TOKEN` | Telegram bot token, when `telegram.enabled` |
+| `SYSMON_CONFIG` / `SYSMON_RULES` | paths to `sysmon.yaml` and `detection.yaml` |
+| `SYSMON_PPROF` | `1` enables `/debug/pprof/<profile>` (token required) for diagnostics |
 
-## Data & persistence
+`configs/sysmon.yaml` sets the listen address (default `127.0.0.1:8765`), sampling intervals,
+watched paths, Telegram chat and the process allowlist. Remote access is meant to go through
+Tailscale or a reverse proxy, not a public port.
 
-- `data/history.jsonl` — one JSON object per line, newest appended; rewritten atomically (`tmp` + `rename`) every `SYSMON_FLUSH_INTERVAL_MS` when dirty.
-- Retention is enforced in-memory on every push (time window + `SYSMON_HISTORY_MAX_POINTS`) and re-applied when reloading after a restart, so the file can never grow unbounded.
-- `SIGINT`/`SIGTERM` flush and close cleanly — safe under runit's default stop signals.
+## API
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET | `/health` | none |
+| GET | `/` | none; the dashboard asks for the token in the browser |
+| GET | `/api/v1/system` | Bearer |
+| GET | `/api/v1/metrics` | Bearer |
+| GET | `/api/v1/processes` | Bearer |
+| GET | `/api/v1/events` | Bearer, paginated, filter by type and time |
+| GET | `/api/v1/alerts` | Bearer, paginated |
+| GET | `/api/v1/network` | Bearer |
+
+Full contract: [docs/API_REFERENCE.md](docs/API_REFERENCE.md).
 
 ## Project structure
 
 ```text
-src/
-  server.js      entry point: config, poller, HTTP server, signal handling
-  config.js      environment variables → validated config
-  collectors.js  CPU, memory, disk, load, temperature, battery, uptime from /proc and /sys
-  store.js       JSONL history with time + point-count retention
-  alerts.js      threshold alerts: hysteresis, cooldown, recovery
-  probes.js      TCP endpoint checks
-  http.js        minimal router, auth, JSON responses
-  routes.js      API endpoints
-test/            node:test suites, one per module
-deploy/runit/    runit service script for Termux
+cmd/sysmon/            entry point: config, wiring, retention loop, graceful shutdown
+internal/
+  agent/               collector lifecycle
+  collector/           host, process, network, filesystem, android, thermal, services
+  shellsource/         shared Shizuku rish source with min-age cache
+  pipeline/, event/    bounded queue and the universal event model
+  detection/           rule engine and rule loading
+  storage/             SQLite repository, migrations, retention
+  api/                 HTTP server, auth, handlers, pagination
+  dashboard/           embedded single-file web UI
+  config/, logger/     YAML + env config, slog JSON logging
+configs/               example sysmon.yaml and detection.yaml
+docs/                  PRD, SRS, TDD, threat model, test plan, API reference
 ```
 
 ## Development
 
 ```bash
-npm test                   # same as CI: node --test test/*.test.js
-npm run dev                # node --watch src/server.js
+go vet ./...
+go test ./...
 ```
 
-CI runs the test suite on Node 18, 20, 22 and 24, plus a syntax check of every file in `src/`.
+CI runs `gofmt`, `go vet`, the test suite with the race detector, and a cross-build for
+`android/arm64` on every push and pull request. A few tests check that unreadable files are
+skipped; they fail when run as root (for example inside proot), because root can read everything.
 
-The test suite covers the collectors against the real `/proc`/`/sys` interfaces, store retention math, alert hysteresis/cooldown state machine, and the HTTP surface (auth, pagination, 404) via an in-process server.
+## Documentation
 
-## Deployment notes (Termux/Android)
+| Document | Contents |
+| --- | --- |
+| [PRD](docs/PRD.md) | goals, users, scope |
+| [SRS](docs/SRS.md) | functional and non-functional requirements |
+| [TDD](docs/TDD.md) | technical design |
+| [Threat model](docs/THREAT_MODEL.md) | STRIDE analysis and mitigations |
+| [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | milestones, parallel run and cutover |
+| [Test plan](docs/TEST_PLAN.md) | strategy and acceptance criteria |
+| [API reference](docs/API_REFERENCE.md) | endpoint contract |
 
-- **Keep it alive**: runit (recommended) or `termux-services`; the service script exits on `SIGTERM` so `sv` restarts it cleanly.
-- **Wake locks**: `termux-wake-lock` in the service run script prevents Android from freezing the process.
-- **Behind nginx**: bind `SYSMON_HOST=127.0.0.1`, proxy `location /sysmon/ { proxy_pass http://127.0.0.1:4120/; }`, and set `SYSMON_API_TOKEN` — the LAN gets it via HTTPS, the API stays token-gated.
-- **Doze mode**: alerts keep working as long as the process runs; keep the device plugged in for 24/7 monitoring.
+## Limits
 
-## Roadmap
+Without root, Android limits what any app can see: other apps' processes, some `/proc` and `/sys`
+entries and per-connection network data may be unavailable. This agent reports those gaps; it is
+not a replacement for a privileged Linux EDR.
 
-- [ ] Web UI: minimal dashboard served from `/` (static, no framework).
-- [ ] More output channels (webhook, ntfy) alongside Telegram.
-- [ ] Optional SQLite backend for long retention.
-- [ ] Multi-node mode: scrape remote sysmon instances into one history.
+## Credits
+
+Designed and run by [Alfi Irfandiari](https://github.com/coxess). Built with an AI-assisted
+workflow: commits authored as "Hermes Agent" were written by my on-device AI agent from the
+specs in `docs/`.
 
 ## License
 
-[MIT](LICENSE) © Alfi Irfandiari ([@coxess](https://github.com/coxess))
+[MIT](LICENSE)

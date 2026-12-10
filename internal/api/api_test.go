@@ -216,6 +216,16 @@ func TestAuthMissingToken(t *testing.T) {
 	}
 }
 
+func TestPprofRequiresToken(t *testing.T) {
+	t.Setenv("SYSMON_PPROF", "1")
+	srv, _, _ := newTestServer(t)
+	rec := do(t, srv, http.MethodGet, "/debug/pprof/goroutine", "")
+	assertErrorEnvelope(t, rec, http.StatusUnauthorized, codeUnauthorized)
+	if rec := get(t, srv, "/debug/pprof/goroutine"); rec.Code != http.StatusOK {
+		t.Fatalf("with token: expected 200, got %d", rec.Code)
+	}
+}
+
 func TestAuthWrongAndMalformedToken(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	cases := []string{

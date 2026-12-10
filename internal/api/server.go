@@ -134,7 +134,8 @@ func New(cfg Config, store *storage.Store, logger *slog.Logger) *Server {
 	// SYSMON_PPROF=1 and bound to the same listener as the API. Never
 	// enabled by default (the listener may be LAN-wide).
 	if os.Getenv("SYSMON_PPROF") == "1" {
-		mux.HandleFunc("/debug/pprof/", func(w http.ResponseWriter, r *http.Request) {
+		// Behind the same Bearer auth as the API: profiles expose memory and the command line.
+		mux.HandleFunc("/debug/pprof/", s.auth(func(w http.ResponseWriter, r *http.Request) {
 			if os.Getenv("SYSMON_PPROF") != "1" {
 				http.NotFound(w, r)
 				return
@@ -145,7 +146,7 @@ func New(cfg Config, store *storage.Store, logger *slog.Logger) *Server {
 				return
 			}
 			netpprof.Handler(name).ServeHTTP(w, r)
-		})
+		}))
 	}
 
 	s.http = &http.Server{

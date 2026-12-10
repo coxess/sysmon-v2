@@ -1,335 +1,170 @@
-# Android Sysmon
+# sysmon v3: Android Sysmon
 
-**A lightweight system monitoring and security telemetry agent for Android headless servers.**
+[![CI](https://github.com/coxess/sysmon-v2/actions/workflows/ci.yml/badge.svg)](https://github.com/coxess/sysmon-v2/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Go](https://img.shields.io/badge/go-1.27-00add8)
+![Platform: Android / Termux](https://img.shields.io/badge/platform-Android%20%C2%B7%20Termux-3ddc84)
 
-Android Sysmon is an experimental monitoring agent designed to bring Sysmon-inspired observability to Android devices running as headless servers.
+A monitoring and security telemetry agent for Android phones used as headless servers.
+One Go binary collects host, process, network, filesystem, battery, thermal and service
+telemetry, stores it as events in SQLite, runs detection rules, pushes alerts to Telegram,
+and serves an authenticated REST API with a built-in web dashboard. No root.
 
-The project aims to collect system performance metrics, monitor process activity, observe network interfaces, track filesystem changes, and detect suspicious behavior through a lightweight event-based architecture.
+It runs in production on a vivo Y20s (Android 12, no screen) that also serves my
+[portfolio](https://github.com/coxess/portofolio); the live CPU, memory, disk and uptime
+figures on that site come from this agent's `/api/v1/metrics`.
 
-The primary target environment is an unrooted Android device running Termux.
+> This is the third generation. v1 was a Python script, v2 the Node.js API now kept on the
+> [`node-v2`](https://github.com/coxess/sysmon-v2/tree/node-v2) branch. v3 replaced it in
+> production on 2026-11-12 after a parallel run (see [CHANGELOG](CHANGELOG.md)).
 
-> **Project Status:** Documentation and planning phase  
-> **Current Version:** 0.1.0  
-> **Development Stage:** Pre-implementation
+## Features
 
----
+| Area | What it does |
+| --- | --- |
+| Host | CPU (via Shizuku `rish`, cross-UID), memory, `/data` storage, load, uptime |
+| Processes | inventory and start/stop events; identity is pid + start time, so a reused PID is not mistaken for the same process; noise allowlist |
+| Network | per-interface rx/tx rates, survives counter resets |
+| Filesystem | SHA-256 integrity baseline for configured paths; changes become events, no silent re-baseline |
+| Android | battery (Termux:API), thermal zones, runit service states |
+| Detection | file integrity, process allowlist, resource thresholds with streak and cooldown (`configs/detection.yaml`) |
+| Storage | SQLite (pure Go, no cgo), versioned migrations, batch inserts, retention with WAL checkpoint and auto-VACUUM |
+| Alerts | Telegram notifications, delivery logged |
+| API | Bearer auth, standard response envelope, SQL-backed pagination, newest first |
+| Dashboard | single HTML file embedded with `go:embed` at `GET /`, no external assets |
 
-## 1. Project Overview
+Unavailable telemetry is reported as unavailable, never as zero.
 
-Android devices are increasingly used as lightweight servers for automation, self-hosted services, remote access, and experimental infrastructure.
+## Architecture
 
-However, Android does not provide the same level of system observability commonly available on traditional Linux servers.
-
-Android Sysmon aims to address this by providing a centralized monitoring agent that collects available system telemetry and converts it into structured events.
-
-The project takes inspiration from Microsoft Sysmon's event-based monitoring approach, adapted to the constraints of Android and Termux.
-
-### Primary Objectives
-
-- Monitor Android system resource utilization.
-    
-- Observe available process activity.
-    
-- Collect network interface statistics.
-    
-- Monitor selected filesystem paths.
-    
-- Detect potentially suspicious activity using configurable rules.
-    
-- Store telemetry locally for historical analysis.
-    
-- Expose monitoring data through a secured REST API.
-    
-- Operate as a persistent background service.
-    
-
-## 2. Planned Features
-
-|Component|Description|Priority|
-|---|---|---|
-|Host Monitoring|CPU, memory, uptime, storage|P0|
-|Process Monitoring|Visible process inventory and changes|P0|
-|Network Monitoring|Interface statistics and traffic counters|P1|
-|Filesystem Monitoring|Selected file and directory changes|P1|
-|Event Pipeline|Structured telemetry events|P0|
-|Local Storage|SQLite-based event persistence|P0|
-|Detection Engine|Rule-based anomaly detection|P1|
-|REST API|Remote telemetry access|P1|
-|Background Service|Persistent execution through Termux|P0|
-
-All features are planned. Their actual availability depends on implementation and Android platform restrictions.
-
-## 3. Architecture Overview
-
-Android Sysmon follows a modular monolithic architecture.
-
-```
-                  Android Device
-                 ┌─────────────────────┐
-                 │       Termux        │
-                 │                     │
-                 │  ┌───────────────┐  │
-                 │  │  Sysmon Agent │  │
-                 │  └───────┬───────┘  │
-                 │          │          │
-                 │  ┌───────▼───────┐  │
-                 │  │  Collectors   │  │
-                 │  │               │  │
-                 │  │ Host          │  │
-                 │  │ Process       │  │
-                 │  │ Network       │  │
-                 │  │ Filesystem    │  │
-                 │  └───────┬───────┘  │
-                 │          │          │
-                 │  ┌───────▼───────┐  │
-                 │  │ Event Pipeline│  │
-                 │  └───────┬───────┘  │
-                 │          │          │
-                 │  ┌───────▼───────┐  │
-                 │  │ Detection     │  │
-                 │  │ Engine        │  │
-                 │  └───────┬───────┘  │
-                 │          │          │
-                 │  ┌───────▼───────┐  │
-                 │  │ SQLite Storage│  │
-                 │  └───────────────┘  │
-                 │          │          │
-                 │  ┌───────▼───────┐  │
-                 │  │ REST API      │  │
-                 │  └───────────────┘  │
-                 └─────────────────────┘
-                            │
-                       Tailscale
-                            │
-                  Remote Monitoring
+```text
+   collectors: host, process, network, filesystem, battery, thermal, services
+        │        (shared rish shell source: one call per tick, cached)
+        ▼
+   bounded event pipeline ── dropped-event counter
+        │
+   ┌────┴─────────────┬───────────────────┐
+   ▼                  ▼                   ▼
+SQLite store     detection engine ──▶ Telegram alerts
+(retention)
+   │
+   ▼
+REST API + dashboard (net/http, Bearer auth) ◀── Tailscale / nginx
 ```
 
-### Technology Stack
+## Quick start (Termux)
 
-|Layer|Technology|
-|---|---|
-|Programming Language|Go|
-|Runtime Environment|Termux|
-|System Telemetry|`/proc`, `/sys` (Termux UID), Shizuku `rish` (lintas-UID), Termux API|
-|Event Storage|SQLite|
-|Configuration|YAML|
-|Logging|Go `log/slog`|
-|REST API|Go `net/http`|
-|Background Service|Termux Services / runit|
-|Remote Access|Tailscale|
+```bash
+pkg install golang
+git clone https://github.com/coxess/sysmon-v2.git && cd sysmon-v2
+go build -o bin/sysmon ./cmd/sysmon
 
-## 4. Design Principles
-
-Android Sysmon follows these principles:
-
-1. **Least Privilege:** Operate without root access wherever possible.
-    
-2. **Lightweight:** Minimize CPU, memory, and storage consumption.
-    
-3. **Event-Driven:** Represent relevant system activity as structured events.
-    
-4. **Modular:** Keep collectors, detection, storage, and API components independent.
-    
-5. **Secure by Default:** Restrict API access and avoid unnecessary system privileges.
-    
-6. **Observable:** Provide logs, health status, and diagnostic information.
-    
-7. **Honest Visibility:** Clearly distinguish unavailable telemetry from zero-valued telemetry.
-    
-
-## 5. Project Structure
-
-The following structure represents the planned repository layout.
-
-```
-android-sysmon/
-│
-├── cmd/
-│   └── sysmon/
-│       └── main.go
-│
-├── internal/
-│   ├── agent/
-│   ├── collector/
-│   │   ├── host/
-│   │   ├── process/
-│   │   ├── network/
-│   │   ├── filesystem/
-│   │   └── android/
-│   ├── pipeline/
-│   ├── detection/
-│   ├── storage/
-│   ├── api/
-│   ├── config/
-│   └── logger/
-│
-├── configs/
-│   └── sysmon.yaml
-│
-├── scripts/
-│
-├── deployments/
-│   └── runit/
-│
-├── tests/
-│   ├── integration/
-│   └── fixtures/
-│
-├── docs/
-│   ├── PRD.md
-│   ├── TDD.md
-│   ├── SRS.md
-│   ├── THREAT_MODEL.md
-│   ├── IMPLEMENTATION_PLAN.md
-│   ├── TEST_PLAN.md
-│   ├── API_REFERENCE.md
-│   └── CHANGELOG.md
-│
-├── go.mod
-├── go.sum
-├── README.md
-└── LICENSE
+export SYSMON_API_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+export SYSMON_CONFIG=configs/sysmon.yaml SYSMON_RULES=configs/detection.yaml
+./bin/sysmon
+curl -s localhost:8765/health
+curl -s -H "Authorization: Bearer $SYSMON_API_TOKEN" localhost:8765/api/v1/metrics
 ```
 
-## 6. Documentation
+CPU and cross-UID process data need [Shizuku](https://shizuku.rikka.app/) with `rish` set up;
+without it those readings are reported as unavailable.
 
-Project documentation is maintained in the `docs/` directory.
+### As a runit service
 
-|Document|Description|
-|---|---|
-|[PRD](docs/PRD.md)|Product requirements and scope|
-|[TDD](docs/TDD.md)|Technical architecture and design|
-|[SRS](docs/SRS.md)|Detailed software requirements|
-|[Threat Model](docs/THREAT_MODEL.md)|Security risks and mitigations|
-|[Implementation Plan](docs/IMPLEMENTATION_PLAN.md)|Development phases and milestones|
-|[Test Plan](docs/TEST_PLAN.md)|Testing strategy and acceptance criteria|
-|[API Reference](docs/API_REFERENCE.md)|REST API contract|
-|[Changelog](docs/CHANGELOG.md)|Project change history|
+```sh
+#!/data/data/com.termux/files/usr/bin/sh
+# $PREFIX/var/service/sysmon-v2/run
+export SYSMON_API_TOKEN="$(cat "$HOME/.sysmon-v2/token.txt")"
+export SYSMON_CONFIG="$HOME/.sysmon-v2/sysmon.yaml"
+export SYSMON_RULES="$HOME/.sysmon-v2/detection.yaml"
+exec "$HOME/.sysmon-v2/bin/sysmon" 2>&1
+```
 
-## 7. Development Roadmap
+Keep the token out of the run script itself; read it from a file with mode 600.
 
-Development is divided into incremental milestones.
+## Configuration
 
-|Phase|Milestone|Status|
-|---|---|---|
-|0|Project Initialization|Planned|
-|1|Core Agent|Planned|
-|2|Host Monitoring|Planned|
-|3|Process Monitoring|Planned|
-|4|Network Monitoring|Planned|
-|5|Filesystem Monitoring|Planned|
-|6|SQLite Storage|Planned|
-|7|Detection Engine|Planned|
-|8|REST API|Planned|
-|9|Background Service Integration|Planned|
-|10|Testing and Optimization|Planned|
+Secrets come only from the environment; config files hold no tokens.
 
-Refer to [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for detailed tasks and dependencies.
+| Variable | Purpose |
+| --- | --- |
+| `SYSMON_API_TOKEN` | Bearer token for `/api/v1/*` (required) |
+| `SYSMON_TELEGRAM_BOT_TOKEN` | Telegram bot token, when `telegram.enabled` |
+| `SYSMON_CONFIG` / `SYSMON_RULES` | paths to `sysmon.yaml` and `detection.yaml` |
+| `SYSMON_PPROF` | `1` enables `/debug/pprof/<profile>` (token required) for diagnostics |
 
-## 8. Platform Limitations
+`configs/sysmon.yaml` sets the listen address (default `127.0.0.1:8765`), sampling intervals,
+watched paths, Telegram chat and the process allowlist. Remote access is meant to go through
+Tailscale or a reverse proxy, not a public port.
 
-Android Sysmon is designed for an unrooted Android environment.
+## API
 
-This introduces several limitations:
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET | `/health` | none |
+| GET | `/` | none; the dashboard asks for the token in the browser |
+| GET | `/api/v1/system` | Bearer |
+| GET | `/api/v1/metrics` | Bearer |
+| GET | `/api/v1/processes` | Bearer |
+| GET | `/api/v1/events` | Bearer, paginated, filter by type and time |
+| GET | `/api/v1/alerts` | Bearer, paginated |
+| GET | `/api/v1/network` | Bearer |
 
-- Process visibility is restricted by Android's application sandbox and Linux UID permissions.
-    
-- Some `/proc` and `/sys` information may be inaccessible.
-    
-- Network connection visibility may be restricted.
-    
-- Filesystem monitoring is limited to accessible paths.
-    
-- Android background execution policies may affect service availability.
-    
-- Some telemetry requires optional Termux API capabilities.
-    
+Full contract: [docs/API_REFERENCE.md](docs/API_REFERENCE.md).
 
-The project does not claim to provide complete system-level visibility or replace a privileged Linux EDR solution.
+## Project structure
 
-Unavailable telemetry must be reported explicitly rather than represented as a valid zero value.
+```text
+cmd/sysmon/            entry point: config, wiring, retention loop, graceful shutdown
+internal/
+  agent/               collector lifecycle
+  collector/           host, process, network, filesystem, android, thermal, services
+  shellsource/         shared Shizuku rish source with min-age cache
+  pipeline/, event/    bounded queue and the universal event model
+  detection/           rule engine and rule loading
+  storage/             SQLite repository, migrations, retention
+  api/                 HTTP server, auth, handlers, pagination
+  dashboard/           embedded single-file web UI
+  config/, logger/     YAML + env config, slog JSON logging
+configs/               example sysmon.yaml and detection.yaml
+docs/                  PRD, SRS, TDD, threat model, test plan, API reference
+```
 
-## 9. Security Considerations
+## Development
 
-Security is a core part of the design.
+```bash
+go vet ./...
+go test ./...
+```
 
-- REST API binds to localhost by default.
-    
-- API authentication uses a Bearer Token.
-    
-- Remote access should be provided through a trusted private network such as Tailscale.
-    
-- API tokens must not be stored in source code or committed configuration files.
-    
-- The agent must not execute arbitrary shell commands through API requests.
-    
-- File monitoring must enforce configured path restrictions.
-    
-- Telemetry collection must respect Android permission boundaries.
-    
+CI runs `gofmt`, `go vet`, the test suite with the race detector, and a cross-build for
+`android/arm64` on every push and pull request. A few tests check that unreadable files are
+skipped; they fail when run as root (for example inside proot), because root can read everything.
 
-See [THREAT_MODEL.md](docs/THREAT_MODEL.md) for the complete threat analysis.
+## Documentation
 
-## 10. Development Guidelines
+| Document | Contents |
+| --- | --- |
+| [PRD](docs/PRD.md) | goals, users, scope |
+| [SRS](docs/SRS.md) | functional and non-functional requirements |
+| [TDD](docs/TDD.md) | technical design |
+| [Threat model](docs/THREAT_MODEL.md) | STRIDE analysis and mitigations |
+| [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | milestones, parallel run and cutover |
+| [Test plan](docs/TEST_PLAN.md) | strategy and acceptance criteria |
+| [API reference](docs/API_REFERENCE.md) | endpoint contract |
 
-Implementation must follow the specifications in this repository.
+## Limits
 
-Before implementing a component:
+Without root, Android limits what any app can see: other apps' processes, some `/proc` and `/sys`
+entries and per-connection network data may be unavailable. This agent reports those gaps; it is
+not a replacement for a privileged Linux EDR.
 
-1. Read the relevant requirements in `SRS.md`.
-    
-2. Review the architecture in `TDD.md`.
-    
-3. Check dependencies in `IMPLEMENTATION_PLAN.md`.
-    
-4. Implement one milestone at a time.
-    
-5. Add tests for the implemented functionality.
-    
-6. Update documentation when technical decisions change.
-    
-7. Record meaningful changes in `CHANGELOG.md`.
-    
+## Credits
 
-An AI coding agent working on this repository must not silently change the architecture, API contract, or security boundaries.
+Designed and run by [Alfi Irfandiari](https://github.com/coxess). Built with an AI-assisted
+workflow: commits authored as "Hermes Agent" were written by my on-device AI agent from the
+specs in `docs/`.
 
-If a technical limitation requires a design change, it must document the reason and update all affected specifications.
+## License
 
-## 11. Current Status
-
-<details>  
-<summary>Documentation baseline: v0.1.0</summary>
-
-The initial planning documentation has been established.
-
-- Product requirements documented.
-    
-- Technical architecture documented.
-    
-- Software requirements documented.
-    
-- Threat model documented.
-    
-- Implementation roadmap documented.
-    
-- Test strategy documented.
-    
-- REST API contract documented.
-    
-- Changelog established.
-    
-
-The software implementation has not yet been completed.
-
-</details>
-
-## 12. License
-
-License has not yet been selected.
-
-A license must be added before public distribution.
-
----
-
-**Android Sysmon**  
-_System observability and security telemetry for Android headless infrastructure._
+[MIT](LICENSE)

@@ -6,6 +6,20 @@ This project follows the principles of [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (2026-12-10)
+
+- Published as sysmon v3 in the `coxess/sysmon-v2` repository; the Node.js v2 code stays on the `node-v2` branch.
+- CI: gofmt, go vet, tests with the race detector, android/arm64 cross-build.
+- MIT license, `.editorconfig`.
+
+### Changed (2026-12-10)
+
+- README rewritten for the implemented agent (it still described the pre-implementation plan).
+
+### Security (2026-12-10)
+
+- `/debug/pprof/` now requires the Bearer token. It was registered without auth, so with `SYSMON_PPROF=1` on a LAN-wide listener anyone on the network could read profiles.
+
 ### Added (2026-11-11)
 
 - Milestone 0: entry point `cmd/sysmon` dengan config loading (YAML + env secrets), JSON logging (`slog`), bounded queue, serta graceful shutdown SIGINT/SIGTERM.
